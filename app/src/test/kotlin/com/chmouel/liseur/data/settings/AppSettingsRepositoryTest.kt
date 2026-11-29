@@ -3,6 +3,7 @@ package com.chmouel.liseur.data.settings
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.chmouel.liseur.domain.LibraryLayout
@@ -11,6 +12,7 @@ import com.chmouel.liseur.reader.dictionary.ALT_LANGUAGE_OFF
 import com.chmouel.liseur.reader.annotations.SelectionAction
 import com.chmouel.liseur.reader.annotations.SelectionActionIcon
 import com.chmouel.liseur.reader.annotations.SelectionActionStyle
+import com.chmouel.liseur.tts.ReadAloudBreaks
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -299,6 +301,30 @@ class AppSettingsRepositoryTest {
 
         repo.setReadAloudSentencesPerRequest(3)
         assertEquals(3, repo.settings.first().readAloudSentencesPerRequest)
+    }
+
+    @Test
+    fun `the read aloud breaks are saved and come back after a restart`() = runTest {
+        val store = store()
+        val repo = AppSettingsRepository(store)
+        val defaults = repo.settings.first()
+        assertEquals(200, defaults.readAloudSentenceBreakMillis)
+        assertEquals(2f, defaults.readAloudParagraphFactor, 0f)
+
+        repo.setReadAloudSentenceBreak(ReadAloudBreaks.snapMillis(140))
+        repo.setReadAloudParagraphFactor(2.25f)
+        val restarted = AppSettingsRepository(store).settings.first()
+        assertEquals(150, restarted.readAloudSentenceBreakMillis)
+        assertEquals(2.25f, restarted.readAloudParagraphFactor, 0f)
+
+        // An edited backup outside the ranges is brought within them, as the engine gets them.
+        store.edit {
+            it[intPreferencesKey("read_aloud_sentence_break_millis")] = 5
+            it[floatPreferencesKey("read_aloud_paragraph_factor")] = 9f
+        }
+        val edited = AppSettingsRepository(store).settings.first()
+        assertEquals(50, edited.readAloudSentenceBreakMillis)
+        assertEquals(3f, edited.readAloudParagraphFactor, 0f)
     }
 
     @Test

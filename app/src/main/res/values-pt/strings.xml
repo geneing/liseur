@@ -1472,6 +1472,14 @@
     <string name="read_aloud_settings_playback">Reprodução</string>
     <string name="read_aloud_settings_sentences_per_request">Frases por solicitação</string>
     <string name="read_aloud_settings_sentences_per_request_detail">Mais frases significam menos pausas, porém uma espera maior para começar. Vale na próxima vez que a leitura em voz alta começar.</string>
+    <string name="read_aloud_breaks">Pausas</string>
+    <string name="read_aloud_sentence_break">Pausa entre frases</string>
+    <string name="read_aloud_sentence_break_detail">Silêncio entre frases. Vale na próxima vez que a leitura em voz alta começar.</string>
+    <string name="read_aloud_sentence_break_value">%1$d ms</string>
+    <string name="read_aloud_paragraph_break">Pausa entre parágrafos</string>
+    <string name="read_aloud_paragraph_break_detail">Um múltiplo da pausa entre frases, entre parágrafos.</string>
+    <string name="read_aloud_paragraph_break_value">%1$s× · %2$d ms</string>
+    <string name="read_aloud_breaks_device_only">Só as vozes do dispositivo usam estas pausas.</string>
     <string name="read_aloud_context_switch">Enviar contexto do livro</string>
     <string name="read_aloud_context_switch_detail">Ajuda a voz com o tom e os nomes</string>
     <string name="read_aloud_context_about">A cada solicitação, a leitura em voz alta pode enviar os dados do livro e algumas frases anteriores, para a voz escolher o tom e diferenciar personagens e nomes. Esse contexto nunca é lido. Apenas alguns modelos de voz o aceitam. Compartilhado com a Tradução.</string>

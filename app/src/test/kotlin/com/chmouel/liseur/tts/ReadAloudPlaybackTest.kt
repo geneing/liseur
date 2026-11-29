@@ -171,7 +171,7 @@ class ReadAloudPlaybackTest {
     private lateinit var cache: SpeechCache
 
     private val output = object : PcmOutput {
-        override suspend fun play(pcm: ByteArray, fromFrame: Int) {
+        override suspend fun play(pcm: ByteArray, fromFrame: Int, leadInMillis: Int) {
             delay(5)
             played += String(pcm)
         }

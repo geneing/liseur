@@ -15,9 +15,11 @@ interface PcmOutput {
     /**
      * Plays [pcm] (16-bit mono at [SpeechAudio.SAMPLE_RATE]) from frame
      * [fromFrame] and returns once the last frame has been heard, not merely
-     * written. Cancellable.
+     * written. [leadInMillis] of silence is played before it, at the rate
+     * the clip will play, so a break keeps its wall-clock length whatever
+     * the speed. Cancellable.
      */
-    suspend fun play(pcm: ByteArray, fromFrame: Int = 0)
+    suspend fun play(pcm: ByteArray, fromFrame: Int = 0, leadInMillis: Int = 0)
 
     /**
      * Silences at once and drops anything queued. Synchronous, idempotent,
@@ -100,36 +102,47 @@ class AudioTrackPcmOutput(
                 }
         }
 
-    override suspend fun play(pcm: ByteArray, fromFrame: Int) = withContext(writer) {
-        val (myTurn, track, playing, padded) = synchronized(lock) {
+    override suspend fun play(pcm: ByteArray, fromFrame: Int, leadInMillis: Int) = withContext(writer) {
+        val (myTurn, track, playing, leadIn, padded) = synchronized(lock) {
             val track = trackLocked()
             val frames = pcm.size / 2
             val from = fromFrame.coerceIn(0, frames)
             val rest = if (from == 0) pcm else pcm.copyOfRange(from * 2, pcm.size)
+            val rate = speedLocked(track)
+            // A break is wall clock, so its frames grow with the rate the
+            // track plays at; the silence always lasts leadInMillis.
+            val leadIn = if (leadInMillis <= 0) {
+                ByteArray(0)
+            } else {
+                ReadAloudBreaks.silence(ReadAloudBreaks.frames(leadInMillis, rate))
+            }
             // A stream track waits for a full buffer before it starts, so a
             // clip shorter than that is padded with silence to get heard.
             val bufferBytes = track.bufferSizeInFrames * 2
             val padded = if (rest.size < bufferBytes) rest.copyOf(bufferBytes) else rest
-            speedLocked(track)
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
             val base = track.playbackHeadPosition.toLong() and 0xffffffffL
-            val playing = Clip(turn, base, from, frames)
+            val playing = Clip(turn, base, from, frames, leadIn.size / 2)
             clip = playing
-            Quad(turn, track, playing, padded)
+            ClipToPlay(turn, track, playing, leadIn, padded)
         }
         val frameMs = 1000.0 / SpeechAudio.SAMPLE_RATE
         // How long a track that stops moving is given: its whole buffer, at
         // the slowest speed, plus slack.
         val stallNanos =
             ((track.bufferSizeInFrames * frameMs / ReadAloudSpeed.STEPS.first()).toLong() + STALL_SLACK_MS) * 1_000_000
+        // The lead-in is written first and in the same turn, so the silence
+        // and the sentence reach the track as one clip: neither a new
+        // sentence nor a flush can drop it.
+        val bytes = if (leadIn.isEmpty()) padded else leadIn + padded
         var offset = 0
         var progressAt = System.nanoTime()
-        while (offset < padded.size) {
+        while (offset < bytes.size) {
             coroutineContext.ensureActive()
             val written = synchronized(lock) {
                 if (turn != myTurn) return@withContext
                 speedLocked(track)
-                track.write(padded, offset, padded.size - offset, AudioTrack.WRITE_NON_BLOCKING)
+                track.write(bytes, offset, bytes.size - offset, AudioTrack.WRITE_NON_BLOCKING)
             }
             if (written < 0) throw PcmOutputException("PCM write failed: $written")
             offset += written
@@ -140,7 +153,7 @@ class AudioTrackPcmOutput(
                 delay(WRITE_WAIT_MS)
             }
         }
-        val target = playing.base + padded.size / 2
+        val target = playing.base + bytes.size / 2
         val deadline = System.nanoTime() + stallNanos
         while (true) {
             coroutineContext.ensureActive()
@@ -164,7 +177,10 @@ class AudioTrackPcmOutput(
             // Read before the flush, which may move the head.
             val heard = playing?.let { c ->
                 val head = playbackHeadPosition.toLong() and 0xffffffffL
-                (c.from + (head - c.base).coerceAtLeast(0)).coerceAtMost(c.frames.toLong()).toInt()
+                // The lead-in is not part of the sentence: a stop during it
+                // has heard none of the sentence's own frames.
+                val elapsed = (head - c.base - c.leadInFrames).coerceAtLeast(0)
+                (c.from + elapsed).coerceAtMost(c.frames.toLong()).toInt()
             }
             if (playState == AudioTrack.PLAYSTATE_PLAYING) pause()
             flush()
@@ -181,9 +197,15 @@ class AudioTrackPcmOutput(
         }
     }
 
-    private class Clip(val turn: Long, val base: Long, val from: Int, val frames: Int)
+    private class Clip(val turn: Long, val base: Long, val from: Int, val frames: Int, val leadInFrames: Int)
 
-    private data class Quad(val turn: Long, val track: AudioTrack, val clip: Clip, val pcm: ByteArray)
+    private data class ClipToPlay(
+        val turn: Long,
+        val track: AudioTrack,
+        val clip: Clip,
+        val leadIn: ByteArray,
+        val pcm: ByteArray,
+    )
 
     private companion object {
         const val WRITE_WAIT_MS = 10L

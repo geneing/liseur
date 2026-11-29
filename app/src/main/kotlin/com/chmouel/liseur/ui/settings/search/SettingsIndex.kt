@@ -243,6 +243,14 @@ object SettingsEntries {
         "sentences_per_request", Route.ReadAloud, R.string.read_aloud_settings_sentences_per_request,
         R.string.read_aloud_settings_sentences_per_request_detail, R.string.read_aloud_settings_playback,
     )
+    val ReadAloudSentenceBreak = entry(
+        "read_aloud_sentence_break", Route.ReadAloud, R.string.read_aloud_sentence_break,
+        R.string.read_aloud_sentence_break_detail, R.string.read_aloud_breaks,
+    )
+    val ReadAloudParagraphBreak = entry(
+        "read_aloud_paragraph_break", Route.ReadAloud, R.string.read_aloud_paragraph_break,
+        R.string.read_aloud_paragraph_break_detail, R.string.read_aloud_breaks,
+    )
     val ReadAloudContext = advanced(
         "read_aloud_context", Route.ReadAloud, R.string.read_aloud_context_switch,
         R.string.read_aloud_context_switch_detail,

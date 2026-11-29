@@ -93,6 +93,14 @@ interface SpeechObserver {
     /** The request's audio starts playing: from now on it has been heard. */
     fun onPlaying(requestId: TtsEngine.RequestId) {}
 
+    /**
+     * The silence to play before [requestId]'s audio, in milliseconds of
+     * wall clock, for the gap the voice leaves since the sentence last
+     * heard; 0 for none. Only a voice whose audio this app assembles has
+     * one, and the place it is asked from may take a moment to settle.
+     */
+    suspend fun silenceBefore(requestId: TtsEngine.RequestId): Int = 0
+
     /** True while the request waits for its audio, false once it arrives, fails, or is dropped. */
     fun onWaiting(requestId: TtsEngine.RequestId, waiting: Boolean) {}
 
@@ -264,11 +272,17 @@ class SpeechTtsEngine(
                 observer.onWaiting(requestId, false)
             }
             if (request.finished) return@launch
+            // The silence since the sentence last heard, played before this one's own
+            // audio; a resumption already had it. Read once the audio is here, so the
+            // navigator has had time to publish the sentence this request is for.
+            val gapMillis = if (resumed == null) observer.silenceBefore(requestId).coerceAtLeast(0) else 0
             observer.onPlaying(requestId)
             listener?.onStart(requestId)
             request.playing = true
             try {
-                output.play(speech.pcm, request.from)
+                // The output lays the silence down itself, so it can size it
+                // for the speed it is about to play the sentence at.
+                output.play(speech.pcm, request.from, gapMillis)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -318,7 +332,13 @@ class SpeechTtsEngine(
         val audio = request.audio
         val key = request.key
         if (audio != null && key != null) {
-            val from = if (request.playing && heard != null) maxOf(request.from, heard - REWIND_FRAMES) else request.from
+            // [heard] is where the sentence's own audio stopped: the output
+            // leaves the lead-in it played before it out of the count.
+            val from = if (request.playing && heard != null) {
+                maxOf(request.from, heard - REWIND_FRAMES)
+            } else {
+                request.from
+            }
             held = Held(request.text, key, audio, from, request.skips)
         }
         interrupt(request, keepAudio = audio != null && key != null)

@@ -1549,6 +1549,14 @@
     <string name="read_aloud_settings_playback">Воспроизведение</string>
     <string name="read_aloud_settings_sentences_per_request">Предложений за запрос</string>
     <string name="read_aloud_settings_sentences_per_request_detail">Больше предложений — меньше пауз, но дольше ожидание начала. Действует со следующего запуска чтения вслух.</string>
+    <string name="read_aloud_breaks">Паузы</string>
+    <string name="read_aloud_sentence_break">Пауза между предложениями</string>
+    <string name="read_aloud_sentence_break_detail">Тишина между предложениями. Действует со следующего запуска чтения вслух.</string>
+    <string name="read_aloud_sentence_break_value">%1$d мс</string>
+    <string name="read_aloud_paragraph_break">Пауза между абзацами</string>
+    <string name="read_aloud_paragraph_break_detail">Кратное паузе между предложениями, между абзацами.</string>
+    <string name="read_aloud_paragraph_break_value">%1$s× · %2$d мс</string>
+    <string name="read_aloud_breaks_device_only">Эти паузы используют только голоса устройства.</string>
     <string name="read_aloud_settings_entry_missing">Не настроено</string>
     <string name="read_aloud_settings_provider">Голосовой сервис</string>
     <string name="read_aloud_settings_provider_change">Сменить голосовой сервис</string>

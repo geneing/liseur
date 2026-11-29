@@ -222,6 +222,23 @@ internal fun ReadAloudSettingsScreen(feature: SpeechReadAloud, onBack: () -> Uni
                         SentencesPerRequestRow(feature)
                     }
                 }
+                SettingsGroup(stringResource(R.string.read_aloud_breaks)) {
+                    Column(Modifier.settingsAnchor(SettingsEntries.ReadAloudSentenceBreak)) {
+                        ReadAloudSentenceBreakRow(feature)
+                    }
+                    RowDivider()
+                    Column(Modifier.settingsAnchor(SettingsEntries.ReadAloudParagraphBreak)) {
+                        ReadAloudParagraphBreakRow(feature)
+                    }
+                    if (!service.supportsBreaks) {
+                        Text(
+                            text = stringResource(R.string.read_aloud_breaks_device_only),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
                 var advancedOpen by remember { mutableStateOf(false) }
                 ExpandForSettingsFocus(Route.ReadAloud) { advancedOpen = true }
                 SettingsExpandableGroup(
@@ -290,6 +307,30 @@ private fun ReadAloudContextGroup(feature: SpeechReadAloud, onChangeService: () 
             onSave = { template -> scope.launch { feature.setBookContext(template) } },
         )
     }
+}
+
+/** The silence between sentences, in milliseconds; heard from the next start, like the settings above. */
+@Composable
+private fun ReadAloudSentenceBreakRow(feature: SpeechReadAloud) {
+    val breaks by feature.breaks.collectAsState(initial = ReadAloudBreaks())
+    val scope = rememberCoroutineScope()
+    ReadAloudSentenceBreakSlider(
+        sentenceMillis = breaks.sentenceMillis,
+        onSentenceBreakChange = { millis -> scope.launch { feature.setSentenceBreak(millis) } },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+    )
+}
+
+/** The paragraph break, as a multiple of the sentence break, with the milliseconds it works out to. */
+@Composable
+private fun ReadAloudParagraphBreakRow(feature: SpeechReadAloud) {
+    val breaks by feature.breaks.collectAsState(initial = ReadAloudBreaks())
+    val scope = rememberCoroutineScope()
+    ReadAloudParagraphBreakSlider(
+        breaks = breaks,
+        onParagraphFactorChange = { factor -> scope.launch { feature.setParagraphFactor(factor) } },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+    )
 }
 
 /** How many sentences go in one request, from one to five; heard from the next start. */
