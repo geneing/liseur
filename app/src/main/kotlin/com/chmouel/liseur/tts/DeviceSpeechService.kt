@@ -75,6 +75,9 @@ internal class DeviceSpeechService(
     override val summary = R.string.read_aloud_provider_device_summary
     override val icon = Icons.Outlined.PhoneAndroid
 
+    /** The device's engine takes one sentence at a time, so read aloud can put its own breaks in. */
+    override val supportsBreaks = true
+
     private val engine = DeviceTts(context.applicationContext)
     private val mutableConfigured = MutableStateFlow(false)
 
@@ -113,7 +116,13 @@ internal class DeviceSpeechService(
         val chosen = DeviceVoices.pick(voices, voice ?: s.deviceVoice, defaultVoice.value, Locale.getDefault())
             ?: return null
         used.value = chosen.id
-        return SessionVoice(chosen.id, 1) { text -> engine.synthesize(text, chosen.id) }
+        return SessionVoice(
+            chosen.id,
+            1,
+            synthesizer = { text -> engine.synthesize(text, chosen.id) },
+            // The engine takes one utterance at a time, so the breaks can be exact.
+            breaks = ReadAloudBreaks.of(s.readAloudSentenceBreakMillis, s.readAloudParagraphFactor),
+        )
     }
 
     /** Saves [voice], also as the one for its language, or the one being read when the engine does not say. */

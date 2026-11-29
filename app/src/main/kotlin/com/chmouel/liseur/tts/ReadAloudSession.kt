@@ -39,7 +39,19 @@ import org.readium.r2.shared.util.tokenizer.DefaultTextContentTokenizer
 import org.readium.r2.shared.util.tokenizer.TextUnit
 
 /** What a session speaks with: the voice's name, how many sentences to fetch at once, and the service. */
-internal class SessionVoice(val name: String, val maxConcurrent: Int, val configurationIdentity: String = name, val synthesizer: SpeechSynthesizer)
+internal class SessionVoice(
+    val name: String,
+    val maxConcurrent: Int,
+    val configurationIdentity: String = name,
+    /**
+     * The pauses between sentences this voice's audio can hold, for a
+     * device voice whose text can be asked sentence by sentence; null for
+     * a service that speaks its own punctuation into audio that cannot be
+     * cut, which keeps its batching and its timing.
+     */
+    val breaks: ReadAloudBreaks? = null,
+    val synthesizer: SpeechSynthesizer,
+)
 
 /**
  * A pause being put back that should play on once it has landed: the start
@@ -130,6 +142,19 @@ internal class ReadAloudSession(
     private val textLanguage: Language?
         get() = if (translation != null) translation.source?.let(::Language) else spoken
 
+    /**
+     * The breaks the voice in use reads with, null when it cannot hold
+     * them; fixed for the session, like the sentences per request.
+     */
+    private var breaks: ReadAloudBreaks? = voice.breaks
+
+    /** Cuts the words handed to the voice into sentences, for the pauses inside one request. */
+    private val pauseSentences = BoundedSentenceTokenizer.factory(1)
+
+    /** The language of the words the voice is given: the translation's when read translated. */
+    private val spokenTextLanguage: Language?
+        get() = translation?.let { Language(it.target) } ?: textLanguage ?: publication.metadata.language
+
     private val translatedSpeech = translation?.let { t ->
         TranslatedSpeech(
             translations = t.translations,
@@ -157,12 +182,23 @@ internal class ReadAloudSession(
 
     private val cache = SpeechCache(
         scope = scope,
-        synthesize = { text, instructions -> voice.synthesizer.synthesize(text, instructions) },
+        synthesize = { text, instructions -> synthesize(voice, text, instructions) },
         maxConcurrent = voice.maxConcurrent,
         prepare = translatedSpeech?.let { it::prepare },
         configurationIdentity = voice.configurationIdentity,
         context = speechContext::resolve,
     )
+
+    /**
+     * [text] said by [voice]. A device voice takes one sentence at a time
+     * and the silence between them is written into its audio, sized for the
+     * speed it will play at, so the several sentences of one request keep
+     * the break the reader chose.
+     */
+    private suspend fun synthesize(voice: SessionVoice, text: String, instructions: String?): SpeechAudio =
+        sayWithBreaks(text, voice.breaks, pauseSentences(spokenTextLanguage), speed) { piece ->
+            voice.synthesizer.synthesize(piece, instructions)
+        }
 
     private val tokenizerFactory = BoundedSentenceTokenizer.factory(sentencesPerRequest)
 
@@ -210,6 +246,7 @@ internal class ReadAloudSession(
         },
         prefetcher = prefetcher,
         anchored = translation != null,
+        breaks = { breaks },
         translationIdentity = { translation?.identity() },
         contextIdentity = speechContext::identity,
         onStopRequested = { stop() },
@@ -382,7 +419,9 @@ internal class ReadAloudSession(
         // Read translated, the book is cut in the language translated from, whatever the voice.
         val recut = language != choice.value.language && translation == null
         mutableChoice.value = VoicePick(voice.name, language)
-        cache.swap({ text, instructions -> voice.synthesizer.synthesize(text, instructions) }, voice.configurationIdentity)
+        // The pauses are the new voice's; a service that cannot hold them leaves none.
+        breaks = voice.breaks
+        cache.swap({ text, instructions -> synthesize(voice, text, instructions) }, voice.configurationIdentity)
         // Still starting: the first sentence is fetched with the new voice.
         if (playback.navigator.value == null) return
         beginMove()

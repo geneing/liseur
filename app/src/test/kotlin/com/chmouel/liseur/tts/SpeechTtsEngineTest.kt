@@ -50,14 +50,31 @@ class SpeechTtsEngineTest {
 
     private val plays = LinkedBlockingQueue<CompletableDeferred<Unit>>()
     private val playedFrom = LinkedBlockingQueue<Int>()
+    private val playedFrames = LinkedBlockingQueue<Int>()
+    private val playedLeadIn = LinkedBlockingQueue<Int>()
+
+    /** What the output would put on the track: lead-in at [rate], then the clip from [playedFrom]. */
+    private val audible = LinkedBlockingQueue<ByteArray>()
+
+    /** The silence the observer asks for before every request, in milliseconds of wall clock. */
+    @Volatile private var gapMillis = 0
+
+    /** The speed the output plays at, for sizing the lead-in. */
+    @Volatile private var rate = 1f
+
     private val output = object : PcmOutput {
         @Volatile var halts = 0
 
         /** What a halt reports heard of the clip playing. */
         @Volatile var heard: Int? = null
 
-        override suspend fun play(pcm: ByteArray, fromFrame: Int) {
+        override suspend fun play(pcm: ByteArray, fromFrame: Int, leadInMillis: Int) {
             playedFrom.put(fromFrame)
+            playedFrames.put(pcm.size / 2)
+            playedLeadIn.put(leadInMillis)
+            val lead = ReadAloudBreaks.silence(ReadAloudBreaks.frames(leadInMillis, rate))
+            val from = fromFrame.coerceIn(0, pcm.size / 2) * 2
+            audible.put(lead + pcm.copyOfRange(from, pcm.size))
             val done = CompletableDeferred<Unit>()
             plays.put(done)
             done.await()
@@ -103,6 +120,8 @@ class SpeechTtsEngineTest {
 
             override fun onWaiting(requestId: TtsEngine.RequestId, waiting: Boolean) =
                 waits.put("${if (waiting) "waiting" else "done waiting"} ${requestId.value}")
+
+            override suspend fun silenceBefore(requestId: TtsEngine.RequestId) = gapMillis
 
             override val skips get() = skipCount
         },
@@ -214,6 +233,58 @@ class SpeechTtsEngineTest {
         assertEquals(SpeechAudio.SAMPLE_RATE, playedFrom.poll(2, TimeUnit.SECONDS))
         assertEquals("done 3@main", nextEvent())
         assertNull(requests.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun theSilenceBeforeARequestIsPlayedBeforeItsAudioAndNotCountedAsHeard() {
+        gapMillis = 500
+        speak("1", "Hello.")
+        nextRequest().second.complete(SpeechAudio(ByteArray(SECONDS_3) { 0x11 }))
+        assertEquals(false, nextHeldAudioResume())
+        assertEquals("start 1@main", nextEvent())
+        nextPlay()
+        // The sentence plays from its own first frame; the half second of
+        // silence is laid down before it, not swallowed by an offset.
+        assertEquals(0, playedFrom.poll(2, TimeUnit.SECONDS))
+        assertEquals(500, playedLeadIn.poll(2, TimeUnit.SECONDS))
+        assertEquals(3 * SpeechAudio.SAMPLE_RATE, playedFrames.poll(2, TimeUnit.SECONDS))
+        val heardAudio = requireNotNull(audible.poll(2, TimeUnit.SECONDS))
+        assertEquals(3 * SpeechAudio.SAMPLE_RATE + 12_000, heardAudio.size / 2)
+        assertTrue("the lead-in is silence", heardAudio.copyOfRange(0, 24_000).all { it == 0.toByte() })
+        assertTrue("the sentence follows the lead-in", heardAudio[24_000].toInt() == 0x11)
+
+        // 60,000 frames of the sentence heard: playing on rewinds a second
+        // within the sentence, never into the gap.
+        output.heard = 60_000
+        onMain { engine.stop() }
+        assertEquals("interrupted 1@main", nextEvent())
+
+        speak("2", "Hello.")
+        assertEquals(true, nextHeldAudioResume())
+        assertEquals("start 2@main", nextEvent())
+        nextPlay().complete(Unit)
+        assertEquals(60_000 - SpeechAudio.SAMPLE_RATE, playedFrom.poll(2, TimeUnit.SECONDS))
+        assertEquals(0, playedLeadIn.poll(2, TimeUnit.SECONDS))
+        assertEquals("done 2@main", nextEvent())
+        assertNull(requests.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun aBreakKeepsItsWallClockLengthAtAFasterSpeed() {
+        rate = 1.35f
+        gapMillis = 500
+        speak("1", "Hello.")
+        nextRequest().second.complete(SpeechAudio(ByteArray(8)))
+        assertEquals("start 1@main", nextEvent())
+        val playing = nextPlay()
+        assertEquals(500, playedLeadIn.poll(2, TimeUnit.SECONDS))
+        val heardAudio = requireNotNull(audible.poll(2, TimeUnit.SECONDS))
+        // 500 ms at 1.35x is 16,200 frames = 32,400 bytes, not the 12,000
+        // frames a fixed-size gap would shrink to a third of a second.
+        assertEquals(16_200 + 4, heardAudio.size / 2)
+        assertEquals(500.0, (heardAudio.size / 2 - 4) * 1_000.0 / (SpeechAudio.SAMPLE_RATE * 1.35), 0.5)
+        playing.complete(Unit)
+        assertEquals("done 1@main", nextEvent())
     }
 
     @Test
