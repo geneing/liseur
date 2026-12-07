@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -515,7 +516,11 @@ private fun VoiceChip(feature: SpeechReadAloud, bookId: String, modifier: Modifi
     }
 }
 
-/** Picks how fast the book is read, heard at once. */
+/**
+ * Picks how fast the book is read. One slider, a notch of
+ * [ReadAloudSpeed.STEP] at a time, heard once the thumb is let go; the
+ * label beside it follows the thumb as it moves.
+ */
 @Composable
 private fun SpeedButton(feature: SpeechReadAloud) {
     val scope = rememberCoroutineScope()
@@ -531,15 +536,18 @@ private fun SpeedButton(feature: SpeechReadAloud) {
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            ReadAloudSpeed.STEPS.forEach { step ->
-                MenuItem(
-                    stringResource(R.string.read_aloud_speed_value, ReadAloudSpeed.number(step, locale)),
-                    step == speed,
-                ) {
-                    open = false
-                    scope.launch { feature.setSpeed(step) }
-                }
-            }
+            ReadAloudSpeedSlider(
+                speed = speed,
+                onSpeedChange = { chosen ->
+                    scope.launch {
+                        feature.setSpeed(chosen)
+                        open = false
+                    }
+                },
+                modifier = Modifier
+                    .width(SPEED_MENU_WIDTH)
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            )
         }
     }
 }
@@ -673,3 +681,6 @@ private val PLAY_SIZE = 56.dp
 
 // Long enough for "12 min", short enough that a translated "end of chapter" leaves the row its other controls.
 private val SLEEP_LABEL_MAX = 72.dp
+
+// Room for the slider and its two labels over a phone's reading column.
+private val SPEED_MENU_WIDTH = 280.dp

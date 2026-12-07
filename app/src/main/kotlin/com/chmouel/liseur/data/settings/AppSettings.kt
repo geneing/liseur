@@ -332,6 +332,10 @@ enum class DefinitionTarget(val id: String) {
  *   speaks.
  * @param readAloudSentencesPerRequest How many sentences reading aloud asks
  *   the voice for at once, as stored; see `BoundedSentenceTokenizer`.
+ * @param readAloudSentenceBreakMillis How long a silence reading aloud leaves
+ *   between two sentences of the device's own voice, in milliseconds.
+ * @param readAloudParagraphFactor The silence between two paragraphs as a
+ *   multiple of [readAloudSentenceBreakMillis].
  * @param deviceVoice The voice of the device's own speech engine reading
  *   aloud uses, by the engine's name for it, or null to pick one
  *   automatically; see `DeviceVoices.pick`.
@@ -445,6 +449,8 @@ data class AppSettings(
     val unsettledReadAloudServers: Set<String> = emptySet(),
     val readAloudSpeed: Float = 1f,
     val readAloudSentencesPerRequest: Int = 1,
+    val readAloudSentenceBreakMillis: Int = DEFAULT_SENTENCE_BREAK_MILLIS,
+    val readAloudParagraphFactor: Float = DEFAULT_PARAGRAPH_FACTOR,
     val readAloudContext: Boolean = false,
     val deviceVoice: String? = null,
     /** The voice chosen for each language, per speech service; see [VoicePreference]. */
@@ -514,6 +520,33 @@ data class AppSettings(
 
         /** The sentences per read-aloud request on offer; a stored value outside is brought within. */
         val SENTENCES_PER_REQUEST = 1..5
+
+        /**
+         * The silence reading aloud leaves between sentences, in
+         * milliseconds. Fifty is the quietest pause on offer, a length the
+         * ear takes for the same phrase; the range's top is a clear breath
+         * without becoming a stall.
+         */
+        val SENTENCE_BREAK_MILLIS = 50..500
+
+        /**
+         * The paragraph break as a multiple of the sentence break: from one
+         * to three times it, a quarter at a time.
+         */
+        val PARAGRAPH_BREAK_FACTOR = 1f..3f
+
+        /** The paragraph break's notch, a quarter of the sentence break. */
+        const val PARAGRAPH_BREAK_STEP = 0.25f
+
+        /**
+         * The sentence break a reader starts with: long enough to be heard
+         * as a sentence ending (shorter than about a hundred milliseconds
+         * reads as part of the same phrase), short enough not to drag a
+         * paragraph. The paragraph break is twice it, which tells a
+         * paragraph from a sentence without a stall at every one.
+         */
+        const val DEFAULT_SENTENCE_BREAK_MILLIS = 200
+        const val DEFAULT_PARAGRAPH_FACTOR = 2f
     }
 }
 
@@ -657,6 +690,13 @@ class AppSettingsRepository(
         val READ_ALOUD_PROVIDER = stringPreferencesKey("read_aloud_provider")
         val READ_ALOUD_SPEED = floatPreferencesKey("read_aloud_speed")
         val READ_ALOUD_SENTENCES_PER_REQUEST = intPreferencesKey("read_aloud_sentences_per_request")
+        val READ_ALOUD_SENTENCE_BREAK_MILLIS = intPreferencesKey("read_aloud_sentence_break_millis")
+        /**
+         * The paragraph break's multiple of the sentence break. Not
+         * `read_aloud_paragraph_factor`: that name once held an integer, and a
+         * value left there by a debug build would make this float read throw.
+         */
+        val READ_ALOUD_PARAGRAPH_FACTOR = floatPreferencesKey("read_aloud_paragraph_scale")
         val READ_ALOUD_CONTEXT = booleanPreferencesKey(READ_ALOUD_CONTEXT_NAME)
         val READ_ALOUD_DEVICE_VOICE = stringPreferencesKey("read_aloud_device_voice")
         val READ_ALOUD_VOICE_PREFERENCES = stringPreferencesKey("read_aloud_voice_preferences")
@@ -794,6 +834,12 @@ class AppSettingsRepository(
             readAloudSpeed = p[Keys.READ_ALOUD_SPEED] ?: 1f,
             readAloudSentencesPerRequest = (p[Keys.READ_ALOUD_SENTENCES_PER_REQUEST] ?: 1)
                 .coerceIn(AppSettings.SENTENCES_PER_REQUEST),
+            readAloudSentenceBreakMillis = (p[Keys.READ_ALOUD_SENTENCE_BREAK_MILLIS]
+                ?: AppSettings.DEFAULT_SENTENCE_BREAK_MILLIS)
+                .coerceIn(AppSettings.SENTENCE_BREAK_MILLIS),
+            readAloudParagraphFactor = (p[Keys.READ_ALOUD_PARAGRAPH_FACTOR]
+                ?: AppSettings.DEFAULT_PARAGRAPH_FACTOR)
+                .coerceIn(AppSettings.PARAGRAPH_BREAK_FACTOR),
             readAloudContext = p[Keys.READ_ALOUD_CONTEXT] ?: false,
             deviceVoice = p[Keys.READ_ALOUD_DEVICE_VOICE],
             voicePreferences = VoicePreferences.decode(p[Keys.READ_ALOUD_VOICE_PREFERENCES]),
@@ -1512,6 +1558,16 @@ class AppSettingsRepository(
         store.edit { it[Keys.READ_ALOUD_SENTENCES_PER_REQUEST] = count.coerceIn(AppSettings.SENTENCES_PER_REQUEST) }
     }
 
+    /** Saves the silence between sentences, kept within the slider's range. */
+    suspend fun setReadAloudSentenceBreak(millis: Int) {
+        store.edit { it[Keys.READ_ALOUD_SENTENCE_BREAK_MILLIS] = millis.coerceIn(AppSettings.SENTENCE_BREAK_MILLIS) }
+    }
+
+    /** Saves the paragraph break as a multiple of the sentence break, kept within the slider's range. */
+    suspend fun setReadAloudParagraphFactor(factor: Float) {
+        store.edit { it[Keys.READ_ALOUD_PARAGRAPH_FACTOR] = factor.coerceIn(AppSettings.PARAGRAPH_BREAK_FACTOR) }
+    }
+
     /** Turns sending book facts and earlier sentences to supported speech services on or off. */
     suspend fun setReadAloudContext(enabled: Boolean) {
         store.edit { it[Keys.READ_ALOUD_CONTEXT] = enabled }
@@ -1590,6 +1646,8 @@ internal val APP_BACKUP_TYPES = mapOf(
     ServerSettings.READ_ALOUD_STATE_NAME to BackupValueType.STRING,
     "read_aloud_speed" to BackupValueType.FLOAT,
     "read_aloud_sentences_per_request" to BackupValueType.INT,
+    "read_aloud_sentence_break_millis" to BackupValueType.INT,
+    "read_aloud_paragraph_scale" to BackupValueType.FLOAT,
     READ_ALOUD_CONTEXT_NAME to BackupValueType.BOOLEAN,
     "read_aloud_device_voice" to BackupValueType.STRING,
     "read_aloud_voice_preferences" to BackupValueType.STRING,

@@ -9,17 +9,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -172,17 +165,33 @@ private fun ColumnScope.Choice(
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val catalogue = sheet.catalogue
-    var language by remember(sheet) { mutableStateOf(sheet.language) }
+    val service = sheet.service
+    val fetching by service.fetching.collectAsStateWithLifecycle(initialValue = null)
+    // The locale shown, reported by the picker; the picker opens on the voice in use.
+    var language by remember(sheet) {
+        // With no voice saying what it speaks, the language asked about is the one to name.
+        mutableStateOf(if (catalogue.voices.any { it.languages != null }) null else sheet.language)
+    }
     var voice by remember(sheet) {
         mutableStateOf(
-            sheet.choice?.takeIf { SpeechLanguage.primary(it.language) == sheet.language }?.voice
+            sheet.choice?.voice?.takeIf { id -> catalogue.voices.any { it.id == id } }
                 ?: sheet.language?.let { VoiceResolver.voiceFor(it, catalogue, sheet.preferences) },
         )
     }
     var direction by remember(sheet) { mutableStateOf(sheet.narrationDirection) }
     var directionOpen by remember(sheet) { mutableStateOf(false) }
     var applying by remember(sheet) { mutableStateOf(false) }
+    // The picker reports the locale it opens on once; only a later pick starts on that locale's first voice.
+    var opened by remember(sheet) { mutableStateOf(false) }
     val languages = remember(sheet, locale) { languageChoices(sheet, locale) }
+    val unclassified = catalogue.voices.filter { it.languages == null }
+    val groups = VoiceResolver.locales(
+        catalogue.voices.filter { it.languages != null },
+        locale,
+        sheet.choice?.voice,
+    ).map { (tag, voices) ->
+        tag to voices.sortedBy { service.voiceRank(it.id) }.map { candidate -> voiceRow(service, candidate.id, tag, locale) }
+    }
 
     sheet.reason?.let { reason ->
         Note(
@@ -191,79 +200,92 @@ private fun ColumnScope.Choice(
                 ChoiceReason.Ambiguous -> stringResource(R.string.read_aloud_voice_reason_ambiguous)
                 ChoiceReason.NoVoice -> stringResource(
                     R.string.read_aloud_voice_reason_no_voice,
-                    (sheet.book as? BookLanguage.Known)?.tag?.let { languageName(it, locale) }.orEmpty(),
+                    (sheet.book as? BookLanguage.Known)?.tag?.let { localeLabel(it, locale) }.orEmpty(),
                 )
                 ChoiceReason.CatalogueFailed -> stringResource(R.string.read_aloud_voice_reason_failed)
             },
         )
     }
 
-    var open by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(
-        expanded = open,
-        onExpandedChange = { open = it },
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-    ) {
-        OutlinedTextField(
-            value = language?.let { languageName(it, locale) }.orEmpty(),
-            onValueChange = {},
-            readOnly = true,
-            singleLine = true,
-            label = { Text(stringResource(R.string.read_aloud_voice_sheet_language)) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
-            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
-        )
-        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            languages.forEach { choice ->
-                DropdownMenuItem(
-                    text = { Text(languageName(choice, locale)) },
-                    onClick = {
-                        open = false
-                        if (choice != language) {
-                            language = choice
-                            voice = VoiceResolver.voiceFor(choice, catalogue, sheet.preferences)
-                        }
-                    },
-                )
-            }
-        }
-    }
-
     Column(
         Modifier
             .padding(top = 8.dp)
             .weight(1f, fill = false)
-            .verticalScroll(rememberScrollState())
-            .selectableGroup(),
+            .verticalScroll(rememberScrollState()),
     ) {
-        val chosen = language
-        if (chosen != null) {
-            val speaking = catalogue.voices.filter { it.speaks(chosen) }
-            val unclassified = catalogue.voices.filter { it.languages == null }
-            if (speaking.isEmpty()) {
-                Note(stringResource(R.string.read_aloud_voice_sheet_none, languageName(chosen, locale)))
+        if (groups.isNotEmpty()) {
+            LanguageVoicePicker(
+                groups = groups,
+                value = language,
+                selected = voice,
+                locale = locale,
+                asked = sheet.language,
+                // A locale picked later starts on its remembered voice, else its first.
+                onLocale = { tag ->
+                    language = tag
+                    val rows = groups.firstOrNull { it.first == tag }?.second.orEmpty()
+                    if (opened && rows.none { it.id == voice }) {
+                        val remembered = VoiceResolver.voiceFor(tag, catalogue, sheet.preferences)
+                        voice = rows.firstOrNull { it.id == remembered }?.id ?: rows.firstOrNull()?.id
+                    }
+                    opened = true
+                },
+                onSelect = { voice = it },
+                downloading = fetching,
+                onDownload = { id -> service.download(id) },
+            )
+        } else {
+            // No voice says what it speaks: the language is the reader's to name, then one of the voices below.
+            LanguageDropdown(
+                value = language,
+                options = languages,
+                locale = locale,
+                onPick = { choice ->
+                    if (choice != language) {
+                        language = choice
+                        voice = VoiceResolver.voiceFor(choice, catalogue, sheet.preferences)
+                    }
+                },
+            )
+            language?.let { said ->
+                Note(stringResource(R.string.read_aloud_voice_sheet_none, localeLabel(said, locale)))
             }
-            speaking.forEach { candidate ->
-                VoiceRow(sheet, candidate, candidate.accent(chosen), candidate.id == voice, locale) { voice = candidate.id }
-            }
-            if (unclassified.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.read_aloud_voice_sheet_other),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-                Text(
-                    text = stringResource(R.string.read_aloud_voice_sheet_other_detail, languageName(chosen, locale)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        }
+        if (unclassified.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.read_aloud_voice_sheet_other),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            Text(
+                text = stringResource(
+                    R.string.read_aloud_voice_sheet_other_detail,
+                    language?.let { localeLabel(it, locale) }.orEmpty(),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(Modifier.selectableGroup()) {
                 unclassified.forEach { candidate ->
-                    VoiceRow(sheet, candidate, null, candidate.id == voice, locale) { voice = candidate.id }
+                    val row = voiceRow(service, candidate.id, null, locale)
+                    VoiceChoiceRow(
+                        label = row.label,
+                        detail = row.detail,
+                        previewName = row.label,
+                        selected = candidate.id == voice,
+                        speaking = false,
+                        onSelect = { voice = candidate.id },
+                        onPreview = null,
+                    )
                 }
             }
         }
         if (catalogue.failed) Note(stringResource(R.string.read_aloud_voice_sheet_failed), error = true)
+    }
+
+    if (voice?.let { service.needsDownload(it) } == true) {
+        Note(stringResource(R.string.read_aloud_voice_sheet_not_downloaded))
     }
 
     if (sheet.service.supportsNarrationDirection) {
@@ -299,36 +321,20 @@ private fun ColumnScope.Choice(
     )
 }
 
+/** [voice] as a picker row: its name, its detail line, and whether the service still has to fetch it. */
 @Composable
-private fun VoiceRow(
-    sheet: VoiceSheet,
-    voice: CatalogueVoice,
-    accent: String?,
-    selected: Boolean,
-    locale: Locale,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Column(Modifier.weight(1f)) {
-            Text(sheet.service.voiceLabel(voice.id), style = MaterialTheme.typography.bodyLarge)
-            if (accent != null) {
-                val country = Locale.forLanguageTag(accent).getDisplayCountry(locale)
-                Text(
-                    text = listOfNotNull(VoiceLabel.flag(accent), country).joinToString(" "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+private fun voiceRow(service: SpeechService, voice: String, tag: String?, locale: Locale): VoiceRowData {
+    val detail = service.voiceDetail(voice).ifBlank {
+        // A service that says which country a voice is from and nothing else.
+        tag?.let { listOfNotNull(VoiceLabel.flag(it), Locale.forLanguageTag(it).getDisplayCountry(locale)).joinToString(" ") }
+            .orEmpty()
     }
+    return VoiceRowData(
+        id = voice,
+        label = service.voiceLabel(voice),
+        detail = detail,
+        downloadable = service.needsDownload(voice),
+    )
 }
 
 @Composable
@@ -358,10 +364,6 @@ private fun Buttons(onSettings: () -> Unit, onCancel: () -> Unit, onApply: (() -
     }
 }
 
-/** [language]'s name in [locale], capitalized as a list entry. */
-private fun languageName(language: String, locale: Locale): String =
-    Locale.forLanguageTag(language).getDisplayName(locale).replaceFirstChar { it.titlecase(locale) }
-
 /**
  * The languages offered: the book's and the session's first, then the rest
  * by name. Voices that do not say what they speak may be given any
@@ -380,5 +382,5 @@ private fun languageChoices(sheet: VoiceSheet, locale: Locale): List<String> {
     if (sheet.catalogue.voices.any { it.languages == null }) {
         Locale.getISOLanguages().mapNotNullTo(others) { SpeechLanguage.normalize(it) }
     }
-    return first + (others - first.toSet()).sortedBy { languageName(it, locale).lowercase(locale) }
+    return first + (others - first.toSet()).sortedBy { localeLabel(it, locale).lowercase(locale) }
 }

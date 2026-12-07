@@ -7,6 +7,7 @@ import androidx.compose.ui.res.stringResource
 import com.chmouel.liseur.data.settings.AppSettings
 import com.chmouel.liseur.data.settings.ReaderTheme
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** What a speech service may ask of the session in progress when its settings change. */
 internal interface SessionControl {
@@ -38,6 +39,13 @@ internal interface SpeechService {
 
     /** Shown before [label] in the picker, to tell the services apart at a glance. */
     val icon: ImageVector
+
+    /**
+     * Whether read aloud may put its own silence between sentences with
+     * this service. Only a voice that can be asked one sentence at a time
+     * can ([SessionVoice.breaks]).
+     */
+    val supportsBreaks: Boolean get() = false
 
     /** Whether it can read with what is saved. */
     val configured: Flow<Boolean>
@@ -81,6 +89,35 @@ internal interface SpeechService {
     /** [voice] as the reader knows it, without its language. */
     @Composable
     fun voiceLabel(voice: String): String
+
+    /**
+     * [voice]'s second line, under its name: what kind of voice it is, or
+     * that the device still has to download it; blank when it has nothing
+     * to add.
+     */
+    @Composable
+    fun voiceDetail(voice: String): String = ""
+
+    /**
+     * How early [voice] belongs among the voices of one language in a
+     * list, lowest first; 0 for a service whose list is already in order.
+     */
+    fun voiceRank(voice: String): Int = 0
+
+    /**
+     * Whether read aloud still has to download [voice] before it can read
+     * with it, which only its Settings can start.
+     */
+    fun needsDownload(voice: String): Boolean = false
+
+    /**
+     * Fetches [voice] so it can read without a network, for a service whose
+     * voices are downloaded; false when the service has nothing to fetch.
+     */
+    suspend fun download(voice: String): Boolean = false
+
+    /** The voice such a service is fetching now, for a row that shows it waiting; nothing for one that fetches none. */
+    val fetching: Flow<String?> get() = emptyFlow()
 
     /** What it reads with, under the voice in the player: its name, with its server and model when it has them. */
     @Composable

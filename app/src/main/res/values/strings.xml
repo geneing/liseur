@@ -1502,6 +1502,14 @@
     <string name="read_aloud_settings_playback">Playback</string>
     <string name="read_aloud_settings_sentences_per_request">Sentences per request</string>
     <string name="read_aloud_settings_sentences_per_request_detail">More sentences mean fewer pauses but a longer wait to start. Applies the next time read aloud starts.</string>
+    <string name="read_aloud_breaks">Breaks</string>
+    <string name="read_aloud_sentence_break">Sentence break</string>
+    <string name="read_aloud_sentence_break_detail">Silence between sentences. Applies the next time read aloud starts.</string>
+    <string name="read_aloud_sentence_break_value">%1$d ms</string>
+    <string name="read_aloud_paragraph_break">Paragraph break</string>
+    <string name="read_aloud_paragraph_break_detail">A multiple of the sentence break, between paragraphs.</string>
+    <string name="read_aloud_paragraph_break_value">%1$s× · %2$d ms</string>
+    <string name="read_aloud_breaks_device_only">Only device voices use these pauses.</string>
     <string name="read_aloud_context_switch">Send book context</string>
     <string name="read_aloud_context_switch_detail">Helps the voice with tone and names</string>
     <string name="read_aloud_context_about">With each request, read aloud can send book details and a few earlier sentences, so the voice picks the right tone and tells characters and names apart. They are never read out. Only some voice models accept them. Shared with Translation.</string>
@@ -1534,6 +1542,19 @@
     <string name="read_aloud_settings_device_voices_none">No voice that works offline is installed. Add one in the text-to-speech settings.</string>
     <string name="read_aloud_settings_device_privacy">These voices are made on this device; no text leaves it.</string>
     <string name="read_aloud_settings_device_open">Text-to-speech settings</string>
+    <string name="read_aloud_device_voice_star">Star %1$d</string>
+    <string name="read_aloud_device_voice_named">%1$s (%2$s)</string>
+    <string name="read_aloud_device_voice_female">female</string>
+    <string name="read_aloud_device_voice_male">male</string>
+    <string name="read_aloud_device_voice_ml_kit" translatable="false">ML Kit</string>
+    <string name="read_aloud_device_voice_on_device">On-device</string>
+    <string name="read_aloud_device_voice_network">Network</string>
+    <string name="read_aloud_device_voice_detail">%1$s · %2$s</string>
+    <string name="read_aloud_device_voice_not_downloaded">Not downloaded yet</string>
+    <string name="read_aloud_device_voice_download">Download</string>
+    <string name="read_aloud_device_voice_downloading">Downloading %1$s</string>
+    <string name="read_aloud_device_voice_ready">%1$s is ready.</string>
+    <string name="read_aloud_device_voice_download_failed">%1$s could not be downloaded. Add it in the text-to-speech settings.</string>
     <string name="read_aloud_settings_server_model_choose">Choose a model</string>
     <string name="read_aloud_settings_server_models_loading">Asking the server for its models…</string>
     <string name="read_aloud_settings_server_models_none">The server lists no models. Type one instead.</string>
@@ -1585,6 +1606,7 @@
     <string name="read_aloud_voice_sheet_other">Other voices</string>
     <string name="read_aloud_voice_sheet_other_detail">These voices don\'t say which language they speak. Pick one to read %1$s with it.</string>
     <string name="read_aloud_voice_sheet_failed">The voice list could not be loaded, so only saved voices are shown.</string>
+    <string name="read_aloud_voice_sheet_not_downloaded">This voice is not downloaded yet. Download it in the voice settings.</string>
     <string name="read_aloud_voice_reason_missing">This book doesn\'t say which language it is written in. Choose one to read it aloud.</string>
     <string name="read_aloud_voice_reason_ambiguous">This book lists several languages. Choose the one to read it in.</string>
     <string name="read_aloud_voice_reason_no_voice">No voice reads %1$s. Choose another language or voice, or add voices in the voice settings.</string>

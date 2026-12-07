@@ -1453,6 +1453,33 @@ changing reader behavior.
     switches to a network provider on its own. Device voices are offline
     only (`DeviceVoices.offline`); `read_aloud_device_voice` blank picks
     `DeviceVoices.PREFERRED`, else the engine default.
+    - `DeviceVoices` tells three kinds apart: the ML Kit stars, the modern
+      `xx-YY-x-code-local` voices (shown by code), and the old
+      low-quality ones every phone has (numbered "Voice N"). The kind comes
+      from the id; the engine's own `Voice.quality` below normal also makes
+      a voice legacy. Star voices are listed first, named "Star NN" with
+      the gender from `DeviceVoices.STAR_GENDERS`, and their second line
+      says "On-device · ML Kit".
+    - A voice's locale is part of its identity, region and script included:
+      `DeviceVoices.grouped` groups by the canonical tag (`en-GB` and
+      `en-US` are two groups) and `LanguageVoicePicker` opens on the
+      selected voice's locale, then the language asked about, then the
+      reader's. Names come from `DeviceVoices.localeName`
+      (`Locale.getDisplayName` in the app's locale), never from a hardcoded
+      table; a tag with no region reads as its language alone. The Settings
+      list and the player's voice sheet use the same `LanguageVoicePicker`
+      (one locale at a time, rows naming their locale first, a Download
+      action for a voice the engine lacks), with `VoiceResolver.locales`
+      grouping the sheet's voices and `SpeechService.download`/`fetching`
+      fetching one.
+    - `offline` drops the engine's `xx-YY-language` aliases (not voices, and
+      they sorted first) and keeps a star voice the engine has not
+      downloaded yet. An undownloaded voice is never picked on its own, so
+      a reader who chose none keeps the engine default. Settings fetches one
+      with `DeviceSpeechService.downloadVoice`: Android has no per-voice
+      download API, so it asks the engine to speak one word with the voice
+      and waits for it to be spoken or for `KEY_FEATURE_NOT_INSTALLED` to
+      clear (indeterminate; 2 minutes), then lists the voices again.
   - Server requests add `/v1` only when the path has no API version; a
     listed server's id and voice scope keep the older rule (`/v1` unless
     the path has `v1`) so saved servers, backups and synced settings
@@ -1615,10 +1642,13 @@ changing reader behavior.
   sent as a `speech_metadata` annotation (`style`) on the text of a structured
   `input`; applying it restarts the current sentence
   in its play/pause state, even with the same voice.
-- Speed (`read_aloud_speed`, 0.75× to 2×) is applied by
+- Speed (`read_aloud_speed`) is one slider, 0.75× to 2× in 0.05×
+  notches (`ReadAloudSpeed`, shared by the player and Settings, Read
+  aloud), stored snapped to a notch; applied by
   `AudioTrackPcmOutput` via `AudioTrack.playbackParams`: keeps pitch,
   applies mid-sentence, cached audio stays valid; the stall deadline
-  allows for the slowest speed.
+  allows for the slowest speed. The media session's speed button still
+  walks the round rates.
 - `read_aloud_sentences_per_request` (1 to 5, default 1) is read at
   session start; `BoundedSentenceTokenizer.factory(n)` groups within 600
   characters and is shared by navigator and prefetcher. Highlight and
@@ -1626,6 +1656,27 @@ changing reader behavior.
   `AppSettings.SENTENCES_PER_REQUEST`; backed up
   (`BackupValueType.INT`), not synced. `SelectionTarget` matches a
   paragraph-opening selection by what follows it.
+- Breaks (`read_aloud_sentence_break_millis`, 50 to 500 ms on 25 ms
+  notches, default 200; `read_aloud_paragraph_scale`, 1× to 3× of it in
+  0.25× steps, default 2×) are the device voice's own silence, read at
+  session start
+  with the sentences per request, backed up as ints, not synced. A device
+  voice can be asked one sentence at a time, so `sayWithBreaks` cuts a
+  request into its sentences and writes `ReadAloudBreaks`' silence between
+  the pieces; the gap between two requests is a lead-in the PCM output
+  writes before the clip, from `SpeechObserver.silenceBefore` in
+  milliseconds: the paragraph break where Readium's `cssSelector` of the
+  block changed and the sentence break otherwise (`SpeechPlace`), and none
+  before the first sentence; playing on after a pause resumes the held audio
+  and adds none. A break is wall clock: `AudioTrackPcmOutput` sizes its
+  frames for the speed the track plays at (`ReadAloudBreaks.frames`), and
+  `halt` leaves the lead-in out of the heard position. Joins inside a
+  request are sized when the audio is made, so a later speed change reaches
+  them with the next requests. Only `DeviceSpeechService` hands a
+  `SessionVoice.breaks` and `supportsBreaks`; Gemini and speech servers keep
+  their batching and their timing (a null `breaks` sends the text
+  untouched). A length from an edited backup keeps its milliseconds and is
+  rounded to a frame (exact at 24 kHz).
 - The sleep timer (5 to 60 minutes or end of chapter) lives with the
   session, counts on `SystemClock.elapsedRealtime`, pauses when it fires
   and ends with the session. It keeps running with the screen off and

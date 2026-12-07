@@ -9,10 +9,10 @@ internal const val ACTION_CYCLE_SLEEP_TIMER = "com.chmouel.liseur.tts.CYCLE_SLEE
 
 private val SLEEP_CYCLE_MINUTES = listOf(15, 30, 60)
 
+/** The next round rate above [current], so the media button finds it from any notch. */
 internal fun nextReadAloudSpeed(current: Float): Float {
-    val snapped = ReadAloudSpeed.of(current)
-    val index = ReadAloudSpeed.STEPS.indexOf(snapped)
-    return ReadAloudSpeed.STEPS[(index + 1) % ReadAloudSpeed.STEPS.size]
+    val now = ReadAloudSpeed.snap(current)
+    return ReadAloudSpeed.quickSteps.firstOrNull { it > now } ?: ReadAloudSpeed.quickSteps.first()
 }
 
 internal fun nextSleepTimerMinutes(current: SleepTimer?): Int? = when (current) {

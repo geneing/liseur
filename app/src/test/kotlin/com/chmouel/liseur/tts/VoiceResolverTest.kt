@@ -1,6 +1,7 @@
 package com.chmouel.liseur.tts
 
 import com.chmouel.liseur.data.settings.VoicePreference
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -163,6 +164,42 @@ class VoiceResolverTest {
         assertNull(VoiceResolver.settingsLanguage(null, null))
         assertEquals("fr", VoiceResolver.settingsLanguage(setOf("en", "fr"), "fr"))
         assertNull(VoiceResolver.settingsLanguage(setOf("en", "de"), "fr"))
+    }
+
+    @Test
+    fun `the voice list groups regional variants apart, the reader's own first`() {
+        val voices = listOf(
+            CatalogueVoice("en-us-x-star04-local", setOf("en-US")),
+            CatalogueVoice("en-gb-x-star02-local", setOf("en-GB")),
+            CatalogueVoice("en-voice", setOf("en")),
+            CatalogueVoice("es-es-x-star05-local", setOf("es-ES")),
+        )
+
+        assertEquals(
+            listOf("en-US", "en", "en-GB", "es-ES"),
+            VoiceResolver.locales(voices, Locale.US).map { it.first },
+        )
+        assertEquals(
+            listOf("en-GB", "en", "en-US"),
+            VoiceResolver.locales(voices, Locale.UK).map { it.first }.filter { it.startsWith("en") },
+        )
+        assertEquals(
+            listOf("en-US", "en-GB", "en"),
+            VoiceResolver.locales(voices, Locale.UK, firstVoice = "en-us-x-star04-local")
+                .map { it.first }.filter { it.startsWith("en") },
+        )
+        // Each locale keeps only the voices that speak it, and a voice of several locales is in each.
+        val multilingual = listOf(CatalogueVoice("multi", setOf("en-US", "en-GB")), CatalogueVoice("us", setOf("en-US")))
+        assertEquals(
+            mapOf("en-GB" to listOf("multi"), "en-US" to listOf("multi", "us")),
+            VoiceResolver.locales(multilingual, Locale.UK).associate { (tag, same) -> tag to same.map { it.id } },
+        )
+        // A voice that names no region stays under its language rather than under an empty tag.
+        assertEquals(
+            listOf("en"),
+            VoiceResolver.locales(listOf(CatalogueVoice("en-voice", setOf("en"))), Locale.US).map { it.first },
+        )
+        assertEquals(emptyList<Pair<String, List<CatalogueVoice>>>(), VoiceResolver.locales(emptyList(), Locale.US))
     }
 
     @Test

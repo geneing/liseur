@@ -1,6 +1,7 @@
 package com.chmouel.liseur.tts
 
 import com.chmouel.liseur.data.settings.VoicePreference
+import java.util.Locale
 
 /**
  * What a service's voices belong to, so a voice remembered for one engine,
@@ -35,6 +36,10 @@ internal data class CatalogueVoice(val id: String, val languages: Set<String>?) 
             ?.singleOrNull()
             ?.takeIf { SpeechLanguage.region(it) != null }
     }
+
+    /** Whether it speaks [tag] exactly, region or script included. */
+    fun speaksIn(tag: String): Boolean =
+        languages?.any { SpeechLanguage.normalize(it) == SpeechLanguage.normalize(tag) } == true
 
     /** Whether it speaks [tag]'s language with [tag]'s own region. */
     fun speaksExactly(tag: String): Boolean {
@@ -159,6 +164,32 @@ internal object VoiceResolver {
                 catalogue.voices.flatMap { it.languages.orEmpty() } +
                 preferences.filter(catalogue.scope::owns).map { it.language }
             ).map(SpeechLanguage::primary).distinct()
+    }
+
+    /**
+     * [voices] by the locale each speaks, the one [firstVoice] speaks
+     * before the rest and then the reader's own variant, then by tag, so
+     * an English voice of `en-GB` and one of `en-US` are different voices
+     * rather than one "English" list. A voice that names several locales is
+     * listed under each; one that names none is left out.
+     */
+    fun locales(
+        voices: List<CatalogueVoice>,
+        locale: Locale,
+        firstVoice: String? = null,
+    ): List<Pair<String, List<CatalogueVoice>>> {
+        val first = firstVoice?.let { id -> voices.firstOrNull { it.id == id } }
+            ?.languages?.singleOrNull()?.let(SpeechLanguage::normalize)
+        val own = SpeechLanguage.normalize(locale.toLanguageTag())
+        return voices.flatMap { it.languages.orEmpty() }
+            .mapNotNull(SpeechLanguage::normalize)
+            .distinct()
+            .map { tag -> tag to voices.filter { it.speaksIn(tag) } }
+            .sortedWith(
+                compareBy<Pair<String, List<CatalogueVoice>>> { it.first != first }
+                    .thenBy { it.first != own }
+                    .thenBy { it.first },
+            )
     }
 
     /**

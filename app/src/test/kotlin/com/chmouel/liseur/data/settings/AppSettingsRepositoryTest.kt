@@ -3,6 +3,7 @@ package com.chmouel.liseur.data.settings
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.chmouel.liseur.domain.LibraryLayout
@@ -11,6 +12,8 @@ import com.chmouel.liseur.reader.dictionary.ALT_LANGUAGE_OFF
 import com.chmouel.liseur.reader.annotations.SelectionAction
 import com.chmouel.liseur.reader.annotations.SelectionActionIcon
 import com.chmouel.liseur.reader.annotations.SelectionActionStyle
+import com.chmouel.liseur.tts.ReadAloudBreaks
+import com.chmouel.liseur.tts.ReadAloudSpeed
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -302,8 +305,69 @@ class AppSettingsRepositoryTest {
     }
 
     @Test
-    fun `sentences per request out of range are brought within it`() = runTest {
+    fun `the read aloud rate is saved on a notch and comes back after a restart`() = runTest {
         val store = store()
+        val repo = AppSettingsRepository(store)
+        assertEquals(1f, repo.settings.first().readAloudSpeed, 0f)
+
+        repo.setReadAloudSpeed(ReadAloudSpeed.snap(1.15f))
+        assertEquals(1.15f, repo.settings.first().readAloudSpeed, 0.0001f)
+
+        // A preset saved by an older build still lands on its own notch.
+        store.edit { it[floatPreferencesKey("read_aloud_speed")] = 1.25f }
+        val restarted = AppSettingsRepository(store).settings.first()
+        assertEquals(1.25f, ReadAloudSpeed.snap(restarted.readAloudSpeed), 0.0001f)
+
+        // An off-notch value from an edited backup is read at the nearest notch, as the engine gets it.
+        store.edit { it[floatPreferencesKey("read_aloud_speed")] = 1.02f }
+        val edited = AppSettingsRepository(store).settings.first()
+        assertEquals(1.02f, edited.readAloudSpeed, 0.0001f)
+        assertEquals(1f, ReadAloudSpeed.snap(edited.readAloudSpeed), 0.0001f)
+    }
+
+    @Test
+    fun `the read aloud breaks are saved and come back after a restart`() = runTest {
+        val store = store()
+        val repo = AppSettingsRepository(store)
+        val defaults = repo.settings.first()
+        assertEquals(200, defaults.readAloudSentenceBreakMillis)
+        assertEquals(2f, defaults.readAloudParagraphFactor, 0f)
+
+        repo.setReadAloudSentenceBreak(ReadAloudBreaks.snapMillis(140))
+        repo.setReadAloudParagraphFactor(2.25f)
+        val restarted = AppSettingsRepository(store).settings.first()
+        assertEquals(150, restarted.readAloudSentenceBreakMillis)
+        assertEquals(2.25f, restarted.readAloudParagraphFactor, 0f)
+
+        // An edited backup outside the ranges is brought within them, as the engine gets them.
+        store.edit {
+            it[intPreferencesKey("read_aloud_sentence_break_millis")] = 5
+            it[floatPreferencesKey("read_aloud_paragraph_scale")] = 9f
+        }
+        val edited = AppSettingsRepository(store).settings.first()
+        assertEquals(50, edited.readAloudSentenceBreakMillis)
+        assertEquals(3f, edited.readAloudParagraphFactor, 0f)
+    }
+
+    @Test
+    fun `an integer left under the old paragraph key name is ignored, and the scale is saved on its own`() = runTest {
+        val store = store()
+        // A debug build stored an integer under the name the paragraph scale
+        // first had; a float read of it throws, so the scale moved to a key of
+        // its own and this value is left alone.
+        store.edit { it[intPreferencesKey("read_aloud_paragraph_factor")] = 2 }
+        val repo = AppSettingsRepository(store)
+        assertEquals(2f, repo.settings.first().readAloudParagraphFactor, 0f)
+
+        repo.setReadAloudParagraphFactor(1.75f)
+        val restarted = AppSettingsRepository(store).settings.first()
+        assertEquals(1.75f, restarted.readAloudParagraphFactor, 0f)
+        assertEquals(1.75f, store.data.first()[floatPreferencesKey("read_aloud_paragraph_scale")] ?: 0f, 0f)
+        assertEquals(2, store.data.first()[intPreferencesKey("read_aloud_paragraph_factor")])
+    }
+
+    @Test
+    fun `sentences per request out of range are brought within it`() = runTest {        val store = store()
         val repo = AppSettingsRepository(store)
         store.edit { it[intPreferencesKey("read_aloud_sentences_per_request")] = 0 }
         assertEquals(1, repo.settings.first().readAloudSentencesPerRequest)

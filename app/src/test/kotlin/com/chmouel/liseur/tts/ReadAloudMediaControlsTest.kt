@@ -24,14 +24,16 @@ import java.util.Locale
 class ReadAloudMediaControlsTest {
 
     @Test
-    fun `nextReadAloudSpeed cycles through all steps and wraps`() {
+    fun `nextReadAloudSpeed walks the round rates above any notch and wraps`() {
         assertEquals(1f, nextReadAloudSpeed(0.75f))
         assertEquals(1.25f, nextReadAloudSpeed(1f))
         assertEquals(1.5f, nextReadAloudSpeed(1.25f))
         assertEquals(1.75f, nextReadAloudSpeed(1.5f))
         assertEquals(2f, nextReadAloudSpeed(1.75f))
         assertEquals(0.75f, nextReadAloudSpeed(2f))
+        assertEquals(1.25f, nextReadAloudSpeed(1.15f))
         assertEquals(1.5f, nextReadAloudSpeed(1.3f))
+        assertEquals(1.25f, nextReadAloudSpeed(Float.NaN))
     }
 
     @Test
@@ -48,6 +50,7 @@ class ReadAloudMediaControlsTest {
     @Test
     fun `formatSpeedCommandLabel formats speed with locale decimal separator`() {
         assertEquals("1×", formatSpeedCommandLabel(1f, Locale.US))
+        assertEquals("1.15×", formatSpeedCommandLabel(1.15f, Locale.US))
         assertEquals("1.25×", formatSpeedCommandLabel(1.25f, Locale.US))
         assertEquals("1,5×", formatSpeedCommandLabel(1.5f, Locale.FRANCE))
     }

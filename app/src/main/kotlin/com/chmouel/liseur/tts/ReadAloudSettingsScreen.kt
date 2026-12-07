@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -218,8 +219,29 @@ internal fun ReadAloudSettingsScreen(feature: SpeechReadAloud, onBack: () -> Uni
                     service.SettingsRows(feature, onManageServices = { managing = true })
                 }
                 SettingsGroup(stringResource(R.string.read_aloud_settings_playback)) {
+                    Column(Modifier.settingsAnchor(SettingsEntries.ReadAloudSpeed)) {
+                        ReadAloudSpeedRow(feature)
+                    }
+                    RowDivider()
                     Column(Modifier.settingsAnchor(SettingsEntries.SentencesPerRequest)) {
                         SentencesPerRequestRow(feature)
+                    }
+                }
+                SettingsGroup(stringResource(R.string.read_aloud_breaks)) {
+                    Column(Modifier.settingsAnchor(SettingsEntries.ReadAloudSentenceBreak)) {
+                        ReadAloudSentenceBreakRow(feature)
+                    }
+                    RowDivider()
+                    Column(Modifier.settingsAnchor(SettingsEntries.ReadAloudParagraphBreak)) {
+                        ReadAloudParagraphBreakRow(feature)
+                    }
+                    if (!service.supportsBreaks) {
+                        Text(
+                            text = stringResource(R.string.read_aloud_breaks_device_only),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
                     }
                 }
                 var advancedOpen by remember { mutableStateOf(false) }
@@ -292,8 +314,43 @@ private fun ReadAloudContextGroup(feature: SpeechReadAloud, onChangeService: () 
     }
 }
 
-/** How many sentences go in one request, from one to five; heard from the next start. */
+/** How fast the voice reads, a notch at a time; heard at once, on the sentence playing. */
 @Composable
+private fun ReadAloudSpeedRow(feature: SpeechReadAloud) {
+    val speed by feature.speed.collectAsState(initial = ReadAloudSpeed.DEFAULT)
+    val scope = rememberCoroutineScope()
+    ReadAloudSpeedSlider(
+        speed = speed,
+        onSpeedChange = { chosen -> scope.launch { feature.setSpeed(chosen) } },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+    )
+}
+
+/** The silence between sentences, in milliseconds; heard from the next start, like the settings above. */
+@Composable
+private fun ReadAloudSentenceBreakRow(feature: SpeechReadAloud) {
+    val breaks by feature.breaks.collectAsState(initial = ReadAloudBreaks())
+    val scope = rememberCoroutineScope()
+    ReadAloudSentenceBreakSlider(
+        sentenceMillis = breaks.sentenceMillis,
+        onSentenceBreakChange = { millis -> scope.launch { feature.setSentenceBreak(millis) } },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+    )
+}
+
+/** The paragraph break, as a multiple of the sentence break, with the milliseconds it works out to. */
+@Composable
+private fun ReadAloudParagraphBreakRow(feature: SpeechReadAloud) {
+    val breaks by feature.breaks.collectAsState(initial = ReadAloudBreaks())
+    val scope = rememberCoroutineScope()
+    ReadAloudParagraphBreakSlider(
+        breaks = breaks,
+        onParagraphFactorChange = { factor -> scope.launch { feature.setParagraphFactor(factor) } },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+    )
+}
+
+/** How many sentences go in one request, from one to five; heard from the next start. */@Composable
 private fun SentencesPerRequestRow(feature: SpeechReadAloud) {
     val count by feature.sentencesPerRequest.collectAsState(initial = 1)
     val scope = rememberCoroutineScope()
@@ -817,9 +874,12 @@ internal fun VoiceChoiceRow(
     selected: Boolean,
     speaking: Boolean,
     onSelect: () -> Unit,
-    onPreview: () -> Unit,
+    onPreview: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    detail: String? = null,
+    download: VoiceDownloadAction? = null,
 ) {
+    val downloading = stringResource(R.string.read_aloud_device_voice_downloading, label)
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -832,17 +892,40 @@ internal fun VoiceChoiceRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RadioButton(selected = selected, onClick = null)
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(start = 12.dp),
+            Column(Modifier.padding(start = 12.dp)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                if (!detail.isNullOrBlank()) {
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        when (download) {
+            is VoiceDownloadAction.Available -> TextButton(onClick = download.onDownload) {
+                Text(stringResource(R.string.read_aloud_device_voice_download))
+            }
+            VoiceDownloadAction.Waiting -> CircularProgressIndicator(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .size(20.dp)
+                    .semantics { contentDescription = downloading },
+                strokeWidth = 2.dp,
+            )
+            null -> Unit
+        }
+        onPreview?.let { play ->
+            VoicePreviewButton(
+                name = previewName,
+                speaking = speaking,
+                onClick = play,
             )
         }
-        VoicePreviewButton(
-            name = previewName,
-            speaking = speaking,
-            onClick = onPreview,
-        )
     }
 }
 
@@ -867,9 +950,9 @@ internal fun VoicePreviewButton(
 
 @Composable
 internal fun LanguageHeader(language: String, locale: Locale, modifier: Modifier = Modifier) {
-    val name = Locale.forLanguageTag(language).getDisplayName(locale)
+    val name = DeviceVoices.localeName(language, locale)
     Text(
-        text = VoiceLabel.languageLabel(language, locale),
+        text = listOfNotNull(VoiceLabel.flag(language), name).joinToString(" "),
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         // The flag is for the eye; a screen reader says the name once.

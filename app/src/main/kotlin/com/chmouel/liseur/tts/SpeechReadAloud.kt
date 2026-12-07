@@ -733,12 +733,24 @@ internal class SpeechReadAloud(
         if (reading() === reading && switches == switch) reading.session.switchVoice(voice)
     }
 
-    /** How fast reading aloud plays, one of [ReadAloudSpeed.STEPS]. */
-    val speed: StateFlow<Float> = settings.settings.map { ReadAloudSpeed.of(it.readAloudSpeed) }
+    /** How fast reading aloud plays, always on a notch of [ReadAloudSpeed]. */
+    val speed: StateFlow<Float> = settings.settings.map { ReadAloudSpeed.snap(it.readAloudSpeed) }
         .distinctUntilChanged()
-        .stateIn(scope, SharingStarted.Eagerly, 1f)
+        .stateIn(scope, SharingStarted.Eagerly, ReadAloudSpeed.DEFAULT)
 
-    suspend fun setSpeed(speed: Float) = settings.setReadAloudSpeed(ReadAloudSpeed.of(speed))
+    suspend fun setSpeed(speed: Float) = settings.setReadAloudSpeed(ReadAloudSpeed.snap(speed))
+
+    /** The silence between sentences and paragraphs read aloud uses, within its own ranges. */
+    val breaks: StateFlow<ReadAloudBreaks> = settings.settings
+        .map { ReadAloudBreaks.of(it.readAloudSentenceBreakMillis, it.readAloudParagraphFactor) }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, ReadAloudBreaks())
+
+    /** Saves the sentence break; a session already playing keeps the pauses it started with. */
+    suspend fun setSentenceBreak(millis: Int) = settings.setReadAloudSentenceBreak(ReadAloudBreaks.snapMillis(millis))
+
+    /** Saves the paragraph break as a multiple of the sentence break. */
+    suspend fun setParagraphFactor(factor: Float) = settings.setReadAloudParagraphFactor(ReadAloudBreaks.snapFactor(factor))
 
     /** How many sentences each request carries, within [AppSettings.SENTENCES_PER_REQUEST]. */
     val sentencesPerRequest: Flow<Int> = settings.settings
