@@ -29,4 +29,19 @@ class PcmOutputTest {
             output.release()
         }
     }
+
+    @Test
+    fun aLeadInIsHeardButNeverCountedAsPartOfTheSentence() = runTest {
+        val output = AudioTrackPcmOutput(writer = StandardTestDispatcher(testScheduler))
+        val frames = 3 * SpeechAudio.SAMPLE_RATE
+        val pcm = ByteArray(frames * 2)
+        try {
+            // Half a second of silence before the sentence: the clip ends on
+            // the sentence's last frame, not the silence's.
+            output.play(pcm, leadInMillis = 500)
+            assertEquals(frames, output.halt())
+        } finally {
+            output.release()
+        }
+    }
 }

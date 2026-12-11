@@ -1502,6 +1502,14 @@
     <string name="read_aloud_settings_playback">Playback</string>
     <string name="read_aloud_settings_sentences_per_request">Sentences per request</string>
     <string name="read_aloud_settings_sentences_per_request_detail">More sentences mean fewer pauses but a longer wait to start. Applies the next time read aloud starts.</string>
+    <string name="read_aloud_breaks">Breaks</string>
+    <string name="read_aloud_sentence_break">Sentence break</string>
+    <string name="read_aloud_sentence_break_detail">Silence between sentences. Applies the next time read aloud starts.</string>
+    <string name="read_aloud_sentence_break_value">%1$d ms</string>
+    <string name="read_aloud_paragraph_break">Paragraph break</string>
+    <string name="read_aloud_paragraph_break_detail">A multiple of the sentence break, between paragraphs.</string>
+    <string name="read_aloud_paragraph_break_value">%1$s× · %2$d ms</string>
+    <string name="read_aloud_breaks_device_only">Only device voices use these pauses.</string>
     <string name="read_aloud_context_switch">Send book context</string>
     <string name="read_aloud_context_switch_detail">Helps the voice with tone and names</string>
     <string name="read_aloud_context_about">With each request, read aloud can send book details and a few earlier sentences, so the voice picks the right tone and tells characters and names apart. They are never read out. Only some voice models accept them. Shared with Translation.</string>

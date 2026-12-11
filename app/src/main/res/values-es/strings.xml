@@ -1434,6 +1434,14 @@
     <string name="read_aloud_settings_playback">Reproducción</string>
     <string name="read_aloud_settings_sentences_per_request">Frases por solicitud</string>
     <string name="read_aloud_settings_sentences_per_request_detail">Más frases significan menos pausas pero más espera al empezar. Se aplica la próxima vez que empiece la lectura en voz alta.</string>
+    <string name="read_aloud_breaks">Pausas</string>
+    <string name="read_aloud_sentence_break">Pausa entre frases</string>
+    <string name="read_aloud_sentence_break_detail">Silencio entre frases. Se aplica la próxima vez que empiece la lectura en voz alta.</string>
+    <string name="read_aloud_sentence_break_value">%1$d ms</string>
+    <string name="read_aloud_paragraph_break">Pausa entre párrafos</string>
+    <string name="read_aloud_paragraph_break_detail">Un múltiplo de la pausa entre frases, entre párrafos.</string>
+    <string name="read_aloud_paragraph_break_value">%1$s× · %2$d ms</string>
+    <string name="read_aloud_breaks_device_only">Solo las voces del dispositivo usan estas pausas.</string>
     <string name="read_aloud_settings_entry_missing">Sin configurar</string>
     <string name="read_aloud_settings_provider">Servicio de voz</string>
     <string name="read_aloud_settings_provider_change">Cambiar el servicio de voz</string>

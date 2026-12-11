@@ -78,6 +78,8 @@ class ReadAloudPlayback(
     private val anchored: Boolean = false,
     private val translationIdentity: suspend () -> String? = { null },
     private val contextIdentity: suspend () -> String? = { null },
+    /** The pauses this voice reads with, null for a service that speaks its own. */
+    private val breaks: () -> ReadAloudBreaks? = { null },
 ) : SpeechObserver {
 
     /** A sentence that could not be spoken; [anchor] is where resuming starts. */
@@ -133,6 +135,9 @@ class ReadAloudPlayback(
      * translation or its audio, can be well before it is heard.
      */
     val heard: StateFlow<Locator?> = mutableHeard.asStateFlow()
+
+    /** Where the sentence last heard sits, for [silenceBefore]; null before the first of a navigator. */
+    private var lastHeardPlace: SpeechPlace? = null
 
     private val mutablePlayed = MutableSharedFlow<Int>(extraBufferCapacity = 1)
 
@@ -359,6 +364,7 @@ class ReadAloudPlayback(
         places.clear()
         skipOrigins.clear()
         pendingSkipOrigin = null
+        lastHeardPlace = null
         waitFor(null)
         mutableNavigator.value = fresh
         // Armed for the end of the resource the new navigator opens in, which
@@ -473,7 +479,33 @@ class ReadAloudPlayback(
     override fun onPlaying(requestId: TtsEngine.RequestId) {
         if (requestId !in spoken) return
         mutablePlayed.tryEmit(failures)
-        mutableHeard.value = places[requestId] ?: mutableNavigator.value?.location?.value?.utteranceLocator ?: return
+        val locator = places[requestId] ?: mutableNavigator.value?.location?.value?.utteranceLocator ?: return
+        mutableHeard.value = locator
+        lastHeardPlace = SpeechPlace.of(spoken.getValue(requestId), locator)
+    }
+
+    /**
+     * The silence between the sentence last heard and this one, in
+     * milliseconds of wall clock: the paragraph break where the block
+     * changed, the sentence break otherwise, and none before the first
+     * sentence. Playing on after a pause resumes the held audio, so no gap
+     * is asked for there.
+     *
+     * Readium publishes the sentence a request is for a moment after
+     * asking, so the place is waited for briefly; not found, no pause is
+     * put in rather than one in the wrong place.
+     */
+    override suspend fun silenceBefore(requestId: TtsEngine.RequestId): Int {
+        val pauses = breaks() ?: return 0
+        val previous = lastHeardPlace ?: return 0
+        val text = spoken[requestId] ?: return 0
+        val navigator = mutableNavigator.value ?: return 0
+        val locator = places[requestId]
+            ?: withTimeoutOrNull(distinctPlaceGraceMillis) {
+                navigator.location.first { it.utterance == text }
+            }?.utteranceLocator
+            ?: return 0
+        return pauses.silenceBefore(previous, SpeechPlace.of(text, locator))
     }
 
     override fun onFailure(requestId: TtsEngine.RequestId, error: SpeechTtsEngine.Error) {

@@ -1595,6 +1595,14 @@
     <string name="read_aloud_settings_playback">Přehrávání</string>
     <string name="read_aloud_settings_sentences_per_request">Počet vět na požadavek</string>
     <string name="read_aloud_settings_sentences_per_request_detail">Víc vět znamená méně přestávek, ale delší čekání na začátku. Projeví se při dalším spuštění předčítání.</string>
+    <string name="read_aloud_breaks">Pauzy</string>
+    <string name="read_aloud_sentence_break">Pauza mezi větami</string>
+    <string name="read_aloud_sentence_break_detail">Ticho mezi větami. Projeví se při dalším spuštění předčítání.</string>
+    <string name="read_aloud_sentence_break_value">%1$d ms</string>
+    <string name="read_aloud_paragraph_break">Pauza mezi odstavci</string>
+    <string name="read_aloud_paragraph_break_detail">Násobek pauzy mezi větami, mezi odstavci.</string>
+    <string name="read_aloud_paragraph_break_value">%1$s× · %2$d ms</string>
+    <string name="read_aloud_breaks_device_only">Tyto pauzy používají jen hlasy zařízení.</string>
     <string name="read_aloud_context_switch">Posílat kontext knihy</string>
     <string name="read_aloud_context_switch_detail">Pomáhá hlasu se správným tónem a výslovností jmen</string>
     <string name="read_aloud_context_about">S každým požadavkem může předčítání odeslat údaje o knize a několik předchozích vět, aby hlas zvolil správný tón a rozlišil postavy a jména. Nikdy se nepředčítají. Podporují to jen některé hlasové modely. Sdíleno s Překladem.</string>

@@ -39,6 +39,13 @@ internal interface SpeechService {
     /** Shown before [label] in the picker, to tell the services apart at a glance. */
     val icon: ImageVector
 
+    /**
+     * Whether read aloud may put its own silence between sentences with
+     * this service. Only a voice that can be asked one sentence at a time
+     * can ([SessionVoice.breaks]).
+     */
+    val supportsBreaks: Boolean get() = false
+
     /** Whether it can read with what is saved. */
     val configured: Flow<Boolean>
 

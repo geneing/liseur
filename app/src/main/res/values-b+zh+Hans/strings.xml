@@ -1369,6 +1369,14 @@
     <string name="read_aloud_settings_playback">播放</string>
     <string name="read_aloud_settings_sentences_per_request">每次请求的句子数</string>
     <string name="read_aloud_settings_sentences_per_request_detail">句子越多，停顿越少，但开始前等待越久。下次开始朗读时生效。</string>
+    <string name="read_aloud_breaks">停顿</string>
+    <string name="read_aloud_sentence_break">句间停顿</string>
+    <string name="read_aloud_sentence_break_detail">句子之间的静音。下次开始朗读时生效。</string>
+    <string name="read_aloud_sentence_break_value">%1$d 毫秒</string>
+    <string name="read_aloud_paragraph_break">段间停顿</string>
+    <string name="read_aloud_paragraph_break_detail">段落之间，为句间停顿的倍数。</string>
+    <string name="read_aloud_paragraph_break_value">%1$s 倍 · %2$d 毫秒</string>
+    <string name="read_aloud_breaks_device_only">这些停顿仅用于设备语音。</string>
     <string name="read_aloud_settings_entry_missing">未设置</string>
     <string name="read_aloud_settings_provider">语音服务</string>
     <string name="read_aloud_settings_provider_change">更改语音服务</string>

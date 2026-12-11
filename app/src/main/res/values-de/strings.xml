@@ -1445,6 +1445,14 @@
     <string name="read_aloud_settings_playback">Wiedergabe</string>
     <string name="read_aloud_settings_sentences_per_request">Sätze pro Anfrage</string>
     <string name="read_aloud_settings_sentences_per_request_detail">Mehr Sätze bedeuten weniger Pausen, aber einen späteren Start. Gilt ab dem nächsten Start des Vorlesens.</string>
+    <string name="read_aloud_breaks">Pausen</string>
+    <string name="read_aloud_sentence_break">Pause zwischen Sätzen</string>
+    <string name="read_aloud_sentence_break_detail">Stille zwischen Sätzen. Gilt ab dem nächsten Start des Vorlesens.</string>
+    <string name="read_aloud_sentence_break_value">%1$d ms</string>
+    <string name="read_aloud_paragraph_break">Pause zwischen Absätzen</string>
+    <string name="read_aloud_paragraph_break_detail">Ein Vielfaches der Pause zwischen Sätzen, zwischen Absätzen.</string>
+    <string name="read_aloud_paragraph_break_value">%1$s× · %2$d ms</string>
+    <string name="read_aloud_breaks_device_only">Nur Gerätestimmen nutzen diese Pausen.</string>
     <string name="read_aloud_settings_entry_missing">Nicht eingerichtet</string>
     <string name="read_aloud_settings_provider">Sprachdienst</string>
     <string name="read_aloud_settings_provider_change">Sprachdienst ändern</string>

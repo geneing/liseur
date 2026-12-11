@@ -1626,6 +1626,27 @@ changing reader behavior.
   `AppSettings.SENTENCES_PER_REQUEST`; backed up
   (`BackupValueType.INT`), not synced. `SelectionTarget` matches a
   paragraph-opening selection by what follows it.
+- Breaks (`read_aloud_sentence_break_millis`, 50 to 500 ms on 25 ms
+  notches, default 200; `read_aloud_paragraph_factor`, 1× to 3× of it in
+  0.25× steps, default 2×) are the device voice's own silence, read at
+  session start
+  with the sentences per request, backed up as ints, not synced. A device
+  voice can be asked one sentence at a time, so `sayWithBreaks` cuts a
+  request into its sentences and writes `ReadAloudBreaks`' silence between
+  the pieces; the gap between two requests is a lead-in the PCM output
+  writes before the clip, from `SpeechObserver.silenceBefore` in
+  milliseconds: the paragraph break where Readium's `cssSelector` of the
+  block changed and the sentence break otherwise (`SpeechPlace`), and none
+  before the first sentence; playing on after a pause resumes the held audio
+  and adds none. A break is wall clock: `AudioTrackPcmOutput` sizes its
+  frames for the speed the track plays at (`ReadAloudBreaks.frames`), and
+  `halt` leaves the lead-in out of the heard position. Joins inside a
+  request are sized when the audio is made, so a later speed change reaches
+  them with the next requests. Only `DeviceSpeechService` hands a
+  `SessionVoice.breaks` and `supportsBreaks`; Gemini and speech servers keep
+  their batching and their timing (a null `breaks` sends the text
+  untouched). A length from an edited backup keeps its milliseconds and is
+  rounded to a frame (exact at 24 kHz).
 - The sleep timer (5 to 60 minutes or end of chapter) lives with the
   session, counts on `SystemClock.elapsedRealtime`, pauses when it fires
   and ends with the session. It keeps running with the screen off and
