@@ -545,7 +545,7 @@ class SettingsBackupRepositoryTest {
         docs.failWrites.clear()
         docs.names["backup"] = "backup.zip"
         docs.failWrites += "backup.zip"
-        File(docs.directory, "backup").writeText("partial")
+        File(docs.directory, "backup").createNewFile()
         org.robolectric.Robolectric.buildContentProvider(BookExportRepositoryTest.FakeDocs::class.java)
             .create("test.bookexport.documents")
         val target = DocumentsContract.buildDocumentUri("test.bookexport.documents", "backup")
@@ -572,7 +572,7 @@ class SettingsBackupRepositoryTest {
         docs.failWrites.clear()
         docs.names["backup"] = "backup.zip"
         docs.failWrites += "backup.zip"
-        File(docs.directory, "backup").writeText("partial")
+        File(docs.directory, "backup").createNewFile()
         org.robolectric.Robolectric.buildContentProvider(BookExportRepositoryTest.FakeDocs::class.java)
             .create("test.bookexport.documents")
         val target = DocumentsContract.buildDocumentUri("test.bookexport.documents", "backup")
@@ -582,6 +582,36 @@ class SettingsBackupRepositoryTest {
             repository(app, reader, UserFontRepository(context, this, loadCheck = { true })).exportTo(target))
         assertEquals(listOf("backup"), docs.deleted)
         assertFalse(File(docs.directory, "backup").exists())
+    }
+
+    @Test
+    fun `an existing backup survives an abandoned or failed replacement`() = runTest {
+        val docs = BookExportRepositoryTest.FakeDocs
+        docs.directory = folder.newFolder("failed-replacement")
+        docs.names.clear()
+        docs.deleted.clear()
+        docs.failWrites.clear()
+        docs.names["backup"] = "backup.zip"
+        docs.failWrites += "backup.zip"
+        val existing = File(docs.directory, "backup").apply { writeText("original backup") }
+        org.robolectric.Robolectric.buildContentProvider(BookExportRepositoryTest.FakeDocs::class.java)
+            .create("test.bookexport.documents")
+        val target = DocumentsContract.buildDocumentUri("test.bookexport.documents", "backup")
+        val repository = repository(
+            AppSettingsRepository(store("replacement-app.preferences_pb")),
+            ReaderPreferencesRepository(store("replacement-reader.preferences_pb")),
+            UserFontRepository(context, this, loadCheck = { true }),
+        )
+
+        repository.discardExport(target)
+        assertEquals("original backup", existing.readText())
+        val prepared = (repository.prepareExport() as SettingsBackupPreparation.Prepared).export
+        assertEquals(
+            SettingsBackupExportResult.Failed(SettingsBackupFailure.FILE_ACCESS),
+            repository.writeExport(prepared, target),
+        )
+        assertEquals("original backup", existing.readText())
+        assertTrue(docs.deleted.isEmpty())
     }
 
     @Test
@@ -603,6 +633,10 @@ class SettingsBackupRepositoryTest {
         sourceApp.setTapSideWidth(15)
         sourceReader.setFontSize(1.75)
         sourceReader.setHyphens(true)
+        val preciseDark = 0.33333334f
+        sourceReader.setBrightness(com.chmouel.liseur.data.settings.BrightnessSlot.DARK, preciseDark)
+        sourceReader.setBrightness(com.chmouel.liseur.data.settings.BrightnessSlot.NIGHT, null)
+        sourceReader.setDimImagesInDark(false)
 
         val backup = File(folder.root, "settings.zip")
         val uri = Uri.fromFile(backup)
@@ -610,7 +644,7 @@ class SettingsBackupRepositoryTest {
 
         assertEquals(SettingsBackupExportResult.Exported(0), source.exportTo(uri))
         val inspected = source.inspect(uri) as SettingsBackupInspection.Ready
-        assertEquals(SettingsBackupPreview(settingCount = 5, fontCount = 0), inspected.preview)
+        assertEquals(SettingsBackupPreview(settingCount = 8, fontCount = 0), inspected.preview)
         source.discardInspection(inspected.archiveId)
 
         val settings = ZipFile(backup).use { zip ->
@@ -630,6 +664,15 @@ class SettingsBackupRepositoryTest {
         assertEquals(15, restoredApp.settings.first().tapSideWidth)
         assertEquals(1.75, restoredReader.prefs.first().fontSize, 0.0)
         assertEquals(true, restoredReader.prefs.first().hyphens)
+        assertEquals(
+            com.chmouel.liseur.data.settings.BrightnessOverride.Level(preciseDark),
+            restoredReader.prefs.first().darkBrightness,
+        )
+        assertEquals(
+            com.chmouel.liseur.data.settings.BrightnessOverride.System,
+            restoredReader.prefs.first().nightBrightness,
+        )
+        assertEquals(false, restoredReader.prefs.first().dimImagesInDark)
     }
 
     @Test
@@ -939,6 +982,120 @@ class SettingsBackupRepositoryTest {
                 restore(repository, Uri.fromFile(backup)),
             )
             assertEquals(ThemeMode.LIGHT, app.settings.first().themeMode)
+        }
+    }
+
+    @Test
+    fun `restore accepts custom theme ids and custom swatches`() = runTest {
+        val fonts = UserFontRepository(context, this, loadCheck = { true })
+        fonts.awaitReady()
+        val app = AppSettingsRepository(store("custom-theme-app.preferences_pb"))
+        val reader = ReaderPreferencesRepository(store("custom-theme-reader.preferences_pb"))
+        val payload = JSONObject()
+            .put("app", JSONObject().put("theme_mode", "dark"))
+            .put(
+                "reader",
+                JSONObject()
+                    .put("theme", "custom:002B36:A8B5B5")
+                    .put("custom_theme", "002B36:A8B5B5")
+                    .put("light_theme", "warm_paper")
+                    .put("dark_theme", "nocturne")
+                    .put("auto_night_mode", true)
+                    .put("night_start_minutes", 1200)
+                    .put("night_end_minutes", 360)
+                    .put("custom_accent", "4CAF50")
+                    .put("dark_brightness", "0.345678")
+                    .put("night_brightness", "system")
+                    .put("dim_images_in_dark", false),
+            )
+        val backup = archive("custom-theme.zip", payload)
+
+        assertEquals(
+            SettingsBackupRestoreResult.Restored(0, 0, 0),
+            restore(repository(app, reader, fonts), Uri.fromFile(backup)),
+        )
+        assertEquals(
+            "custom:002B36:A8B5B5",
+            reader.prefs.first().themeChoice.id,
+        )
+        assertEquals("002B36:A8B5B5", reader.prefs.first().customTheme?.pairId)
+        assertEquals("warm_paper", reader.prefs.first().lightTheme.id)
+        assertEquals("nocturne", reader.prefs.first().darkTheme.id)
+        assertTrue(reader.prefs.first().autoNightMode)
+        assertEquals(1200, reader.prefs.first().nightStartMinutes)
+        assertEquals(360, reader.prefs.first().nightEndMinutes)
+        assertEquals(0x4CAF50, reader.prefs.first().customAccentRgb)
+        assertEquals(
+            com.chmouel.liseur.data.settings.BrightnessOverride.Level(0.345678f),
+            reader.prefs.first().darkBrightness,
+        )
+        assertEquals(
+            com.chmouel.liseur.data.settings.BrightnessOverride.System,
+            reader.prefs.first().nightBrightness,
+        )
+        assertFalse(reader.prefs.first().dimImagesInDark)
+    }
+
+    @Test
+    fun `restore rejects malformed custom reader theme values`() = runTest {
+        val fonts = UserFontRepository(context, this, loadCheck = { true })
+        fonts.awaitReady()
+        val app = AppSettingsRepository(store("invalid-custom-theme-app.preferences_pb"))
+        val reader = ReaderPreferencesRepository(store("invalid-custom-theme-reader.preferences_pb"))
+        val invalidReaderSettings = listOf(
+            JSONObject().put("theme", "custom:002B36"),
+            JSONObject().put("theme", "custom:002B36:FFF"),
+            JSONObject().put("theme", "custom:FF002B36:A8B5B5"),
+            JSONObject().put("theme", "custom:002B36:FFA8B5B5"),
+            JSONObject().put("custom_theme", "002B36"),
+            JSONObject().put("custom_theme", "002B36:FFF"),
+            JSONObject().put("custom_theme", "FF002B36:A8B5B5"),
+            JSONObject().put("custom_theme", "002B36:FFA8B5B5"),
+            JSONObject().put("light_theme", "midnight"),
+            JSONObject().put("light_theme", "nocturne"),
+            JSONObject().put("dark_theme", "warm_paper"),
+            JSONObject().put("night_start_minutes", 1440),
+            JSONObject().put("night_end_minutes", -1),
+            JSONObject().put("custom_accent", "#4CAF50"),
+            JSONObject().put("dark_brightness", " system"),
+            JSONObject().put("dark_brightness", "0.5 "),
+            JSONObject().put("dark_brightness", "NaN"),
+            JSONObject().put("dark_brightness", "Infinity"),
+            JSONObject().put("dark_brightness", "1.2"),
+            JSONObject().put("night_brightness", "-0.1"),
+            JSONObject().put("night_brightness", "junk"),
+        )
+
+        invalidReaderSettings.forEachIndexed { index, readerSettings ->
+            val payload = JSONObject()
+                .put("app", JSONObject().put("theme_mode", "dark"))
+                .put("reader", readerSettings)
+            val backup = archive("invalid-custom-theme-$index.zip", payload)
+            assertEquals(
+                SettingsBackupRestoreResult.Failed(SettingsBackupFailure.INVALID_ARCHIVE),
+                restore(repository(app, reader, fonts), Uri.fromFile(backup)),
+            )
+        }
+    }
+
+    @Test
+    fun `export leaves custom_theme absent when unset`() = runTest {
+        val fonts = UserFontRepository(context, this, loadCheck = { true })
+        fonts.awaitReady()
+        val app = AppSettingsRepository(store("unset-custom-theme-app.preferences_pb"))
+        val reader = ReaderPreferencesRepository(store("unset-custom-theme-reader.preferences_pb"))
+        reader.setTheme(com.chmouel.liseur.data.settings.ReaderThemeChoice.SEPIA)
+        reader.setCustomTheme(null)
+
+        val backup = File(folder.root, "unset-custom-theme.zip")
+        assertEquals(
+            SettingsBackupExportResult.Exported(0),
+            repository(app, reader, fonts).exportTo(Uri.fromFile(backup)),
+        )
+
+        ZipFile(backup).use { zip ->
+            val settings = JSONObject(zip.getInputStream(zip.getEntry("settings.json")).bufferedReader().readText())
+            assertFalse(settings.getJSONObject("reader").has("custom_theme"))
         }
     }
 
@@ -2044,7 +2201,7 @@ class SettingsBackupRepositoryTest {
         docs.deleted.clear()
         docs.failWrites.clear()
         docs.names["backup"] = "backup.zip"
-        File(docs.directory, "backup").writeText("partial")
+        File(docs.directory, "backup").createNewFile()
         org.robolectric.Robolectric.buildContentProvider(BookExportRepositoryTest.FakeDocs::class.java)
             .create("test.bookexport.documents")
         val target = DocumentsContract.buildDocumentUri("test.bookexport.documents", "backup")

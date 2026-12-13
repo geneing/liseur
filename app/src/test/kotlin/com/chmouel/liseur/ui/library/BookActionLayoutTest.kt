@@ -53,13 +53,32 @@ class BookActionLayoutTest {
     }
 
     @Test
-    fun `initial sheet starts with Book details before Reading section`() {
+    fun `initial sheet starts with Book details and Edit details before Reading section`() {
         val layout = bookActionLayout(localOnly)
         assertEquals(
             listOf(BookActionSectionId.Book, BookActionSectionId.Reading),
             layout.sections.map { it.id },
         )
-        assertEquals(BookAction.Details, layout.sections.first().actions.first())
+        assertEquals(
+            listOf(BookAction.Details, BookAction.EditDetails, BookAction.UploadToServer),
+            layout.sections.first().actions,
+        )
+    }
+
+    @Test
+    fun `series action is only shown in series context while edit details is always available`() {
+        val shelfBook = bookActionLayout(BookActionState()).sections.first { it.id == BookActionSectionId.Book }
+        assertTrue(BookAction.EditDetails in shelfBook.actions)
+        assertFalse(BookAction.Series in shelfBook.actions)
+
+        val seriesBook =
+            bookActionLayout(BookActionState(showSeriesAction = true))
+                .sections
+                .first { it.id == BookActionSectionId.Book }
+        assertEquals(
+            listOf(BookAction.Details, BookAction.EditDetails, BookAction.Series),
+            seriesBook.actions,
+        )
     }
 
     @Test
@@ -101,6 +120,15 @@ class BookActionLayoutTest {
     }
 
     @Test
+    fun `sharing and saving require a file that has finished downloading`() {
+        val fileActions = setOf(BookAction.ShareFile, BookAction.SaveCopy)
+        assertTrue(allManageActions(downloadedFromServer).containsAll(fileActions))
+        assertTrue(allManageActions(localOnly).containsAll(fileActions))
+        assertTrue(allManageActions(downloadedFromServer.copy(downloading = true)).none { it in fileActions })
+        assertTrue(allManageActions(BookActionState(onServer = true)).none { it in fileActions })
+    }
+
+    @Test
     fun `a downloaded copy that cannot be redownloaded offers neither download nor remove copy`() {
         val state = downloadedFromServer.copy(canRemoveCopy = false)
         val layout = bookActionLayout(state)
@@ -121,10 +149,16 @@ class BookActionLayoutTest {
     }
 
     @Test
-    fun `manage book keeps gentle removal above destructive delete and separates server delete`() {
+    fun `manage book separates export, device, and server sections`() {
         val localManage = bookActionLayout(localOnly).manageSections
-        assertEquals(1, localManage.size)
-        assertEquals(ManageBookSectionId.Device, localManage.single().id)
+        assertEquals(
+            listOf(ManageBookSectionId.Export, ManageBookSectionId.Device),
+            localManage.map { it.id },
+        )
+        assertEquals(
+            listOf(BookAction.ShareFile, BookAction.SaveCopy),
+            localManage.first { it.id == ManageBookSectionId.Export }.actions,
+        )
         assertEquals(
             listOf(
                 BookAction.ToggleArchive,
@@ -132,13 +166,17 @@ class BookActionLayoutTest {
                 BookAction.RemoveFromLibrary,
                 BookAction.DeleteFile,
             ),
-            localManage.single().actions,
+            localManage.first { it.id == ManageBookSectionId.Device }.actions,
         )
 
         val serverManage = bookActionLayout(downloadedFromServer).manageSections
         assertEquals(
-            listOf(ManageBookSectionId.Device, ManageBookSectionId.Server),
+            listOf(ManageBookSectionId.Export, ManageBookSectionId.Device, ManageBookSectionId.Server),
             serverManage.map { it.id },
+        )
+        assertEquals(
+            listOf(BookAction.ShareFile, BookAction.SaveCopy),
+            serverManage.first { it.id == ManageBookSectionId.Export }.actions,
         )
         assertEquals(
             listOf(
@@ -212,6 +250,8 @@ class BookActionLayoutTest {
     private companion object {
         val manageOnlyActions =
             setOf(
+                BookAction.ShareFile,
+                BookAction.SaveCopy,
                 BookAction.ToggleArchive,
                 BookAction.Translation,
                 BookAction.RemoveCopy,

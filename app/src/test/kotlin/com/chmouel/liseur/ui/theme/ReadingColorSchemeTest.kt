@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import com.chmouel.liseur.data.settings.ReaderTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.max
@@ -214,8 +215,18 @@ class ReadingColorSchemeTest {
         "surfaceContainerHighest" to s.surfaceContainerHighest,
     )
 
+    private val customPages = listOf(
+        ReaderTheme.Custom(0x002B36, 0xA8B5B5),
+        ReaderTheme.Custom(0xFBF1C7, 0x3C3836),
+        ReaderTheme.Custom(0x808080, 0x000000),
+        ReaderTheme.Custom(0x0B3D91, 0xFFD60A),
+        ReaderTheme.Custom(0xA8B5B5, 0x002B36),
+        ReaderTheme.Custom(0x000000, 0x000000),
+        ReaderTheme.Custom(0xFFFFFF, 0xFFFFFF),
+    )
+
     private fun eachScheme(body: (String, ColorScheme) -> Unit) {
-        for (page in ReaderTheme.entries) {
+        for (page in ReaderTheme.entries + customPages) {
             for ((name, palette) in palettes) {
                 for (eInk in listOf(false, true)) {
                     body("$page/$name/eInk=$eInk", scheme(page, palette, eInk))
@@ -234,6 +245,12 @@ class ReadingColorSchemeTest {
 
     @Test
     fun `body text is readable on every surface it can land on`() {
+        assertContrast(
+            "Nocturne page ink on background",
+            ReaderTheme.NOCTURNE.foreground,
+            ReaderTheme.NOCTURNE.background,
+            6.0,
+        )
         eachScheme { where, s ->
             for ((name, surface) in surfacesOf(s)) {
                 assertContrast("$where onSurface on $name", s.onSurface, surface, TEXT)
@@ -284,6 +301,39 @@ class ReadingColorSchemeTest {
     }
 
     @Test
+    fun `custom-theme accents stay readable on every raised container`() {
+        // Custom pages can replace primary/error with fallback ink when the
+        // palette accents disappear into the page; the replacements still have
+        // to hold contrast inside every raised layer.
+        for (page in customPages) {
+            for ((name, palette) in palettes) {
+                for (eInk in listOf(false, true)) {
+                    val where = "$page/$name/eInk=$eInk"
+                    val s = scheme(page, palette, eInk)
+                    val raised = listOf(
+                        "surfaceContainerLow" to s.surfaceContainerLow,
+                        "surfaceContainer" to s.surfaceContainer,
+                        "surfaceContainerHigh" to s.surfaceContainerHigh,
+                        "surfaceContainerHighest" to s.surfaceContainerHighest,
+                    )
+                    for ((surfaceName, surface) in raised) {
+                        assertContrast("$where primary on $surfaceName", s.primary, surface, TEXT)
+                        assertContrast("$where error on $surfaceName", s.error, surface, TEXT)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `isDarkSurface matches custom page darkness on mid-tone surfaces`() {
+        val midTone = Color(0xFFB0B0B0)
+        val page = ReaderTheme.Custom(0xB0B0B0, 0x000000)
+        assertEquals(page.isDarkPage, isDarkSurface(midTone))
+        assertFalse(isDarkSurface(midTone))
+    }
+
+    @Test
     fun `an outline separates what it encloses`() {
         // Text-field borders, the e-ink footnote card's edge, and the
         // selection bar, which is an outline on surfaceContainerHighest.
@@ -305,6 +355,12 @@ class ReadingColorSchemeTest {
         // this change.
         eachScheme { where, s ->
             assertContrast("$where onPrimary on primary", s.onPrimary, s.primary, TEXT)
+            assertContrast(
+                "$where onPrimaryContainer on primaryContainer",
+                s.onPrimaryContainer,
+                s.primaryContainer,
+                TEXT,
+            )
             assertContrast("$where onError on error", s.onError, s.error, TEXT)
         }
     }
@@ -401,6 +457,82 @@ class ReadingColorSchemeTest {
             borderline,
             loadingAccentOn(page, borderline, pageAccent(page, BrandPalette)),
         )
+    }
+
+    @Test
+    fun `custom accent applies when contrast is safe and falls back on e-ink or low contrast`() {
+        val safeDarkAccent = Color(0xFF80CBC4)
+        val darkWithAccent = readingColorScheme(
+            light = BrandPalette.light,
+            dark = BrandPalette.dark,
+            page = ReaderTheme.DARK,
+            eInk = false,
+            customAccent = safeDarkAccent,
+        )
+        assertEquals(safeDarkAccent, darkWithAccent.primary)
+        assertEquals(Color.Black, darkWithAccent.onPrimary)
+
+        val eInkIgnored = readingColorScheme(
+            light = MonoPalette.light,
+            dark = MonoPalette.dark,
+            page = ReaderTheme.DARK,
+            eInk = true,
+            customAccent = safeDarkAccent,
+        )
+        assertEquals(MonoPalette.dark.primary, eInkIgnored.primary)
+
+        // Low-contrast accent against dark page (#202020 on #1F1F1F) falls back to palette primary
+        val unreadableAccent = Color(0xFF202020)
+        val fallbackDark = readingColorScheme(
+            light = BrandPalette.light,
+            dark = BrandPalette.dark,
+            page = ReaderTheme.DARK,
+            eInk = false,
+            customAccent = unreadableAccent,
+        )
+        assertEquals(BrandPalette.dark.primary, fallbackDark.primary)
+
+        // Accepted custom accents keep onPrimaryContainer >= 4.5 on custom themes and dim presets
+        val customBorderlineInk = ReaderTheme.Custom(0xFFFFFF, 0x767676)
+        val customWithBlackAccent = readingColorScheme(
+            light = BrandPalette.light,
+            dark = BrandPalette.dark,
+            page = customBorderlineInk,
+            eInk = false,
+            customAccent = Color.Black,
+        )
+        assertEquals(Color.Black, customWithBlackAccent.primary)
+        assertContrast(
+            "custom(FFFFFF,767676) with Black accent onPrimaryContainer",
+            customWithBlackAccent.onPrimaryContainer,
+            customWithBlackAccent.primaryContainer,
+            TEXT,
+        )
+
+        val accents = listOf(
+            Color.Black,
+            Color.White,
+            Color(0xFF80CBC4),
+            Color(0xFF4CAF50),
+            Color(0xFFE91E63),
+        )
+        for (page in customPages + listOf(customBorderlineInk, ReaderTheme.NIGHT_RED)) {
+            for (accent in accents) {
+                val s = readingColorScheme(
+                    light = BrandPalette.light,
+                    dark = BrandPalette.dark,
+                    page = page,
+                    eInk = false,
+                    customAccent = accent,
+                )
+                assertContrast(
+                    "$page with accent $accent onPrimaryContainer on primaryContainer",
+                    s.onPrimaryContainer,
+                    s.primaryContainer,
+                    TEXT,
+                )
+            }
+        }
     }
 
     @Test

@@ -66,6 +66,7 @@ private val Components = listOf(
     Component("Material Components", "Apache 2.0"),
     Component("Kotlin standard library and coroutines", "Apache 2.0"),
     Component("OkHttp", "Apache 2.0"),
+    Component("Okio", "Apache 2.0"),
     Component("Coil", "Apache 2.0"),
     Component(
         name = "AndroidSVG",

@@ -2,10 +2,14 @@ package com.chmouel.liseur.data.quotes
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import com.chmouel.liseur.domain.HeadingTableOfContents
+import com.chmouel.liseur.translate.TranslationError
+import com.chmouel.liseur.translate.TranslationPublicationOpener
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -16,6 +20,7 @@ import org.readium.r2.shared.publication.Publication
 import org.readium.r2.shared.util.asset.AssetRetriever
 import org.readium.r2.shared.util.http.DefaultHttpClient
 import org.readium.r2.shared.util.toUrl
+import org.readium.r2.shared.util.use
 import org.readium.r2.streamer.PublicationOpener
 import org.readium.r2.streamer.parser.DefaultPublicationParser
 import org.robolectric.RobolectricTestRunner
@@ -92,6 +97,56 @@ class QuoteScannerTest {
         assertTrue(QuoteScanner.walk(publication, 1.0, until = elsewhere).any { it.text == late })
     }
 
+    @Test
+    fun `an oversized compressed chapter prevents automatic quote extraction`() = runBlocking {
+        val epub = File(folder.root, "large.epub")
+        writeEpub(epub, secondChapter = page("a".repeat(600 * 1024)), extraChapters = 20)
+        openPublication(epub).use { publication ->
+            assertTrue(
+                HeadingTableOfContents.isClearlyTooSmall(
+                    publication.readingOrder.map { it.url().toString() },
+                    publication.tableOfContents.map { it.url().toString() },
+                ),
+            )
+        }
+
+        val opener = TranslationPublicationOpener(ApplicationProvider.getApplicationContext<Application>())
+        try {
+            opener.withPublication(epub.toUrl(isDirectory = false), maxChapterBytes = 512L * 1024) {
+                fail("An oversized chapter reached the quote scanner")
+            }
+            fail("Expected the oversized EPUB to be rejected")
+        } catch (_: TranslationError.Unsupported) {
+        }
+    }
+
+    @Test
+    fun `quote extraction stops at the retained character limit`() = runBlocking {
+        val epub = File(folder.root, "long.epub")
+        val paragraph = "a".repeat(10_000)
+        writeEpub(epub, extraChapters = 4, extraChapter = page(*Array(30) { paragraph }))
+
+        openPublication(epub).use { publication ->
+            val blocks = requireNotNull(QuoteScanner.extract(publication, 1.0)).blocks
+            assertTrue(blocks.any { it.text == early })
+            val retained = blocks.sumOf { it.text.length }
+            assertTrue(retained <= 1024 * 1024)
+            assertTrue(retained + paragraph.length > 1024 * 1024)
+        }
+    }
+
+    @Test
+    fun `quote extraction stops at the retained block limit`() = runBlocking {
+        val epub = File(folder.root, "many-paragraphs.epub")
+        writeEpub(epub, extraChapters = 24, extraChapter = page(*Array(400) { "A short paragraph." }))
+
+        openPublication(epub).use { publication ->
+            val blocks = requireNotNull(QuoteScanner.extract(publication, 1.0)).blocks
+            assertTrue(blocks.any { it.text == early })
+            assertEquals(8192, blocks.size)
+        }
+    }
+
     private suspend fun openPublication(epub: File): Publication {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val http = DefaultHttpClient()
@@ -114,7 +169,13 @@ class QuoteScannerTest {
         *Array(12) { "Tobin carried the sacks in from the cart and set them by the door again." },
     )
 
-    private fun writeEpub(target: File) {
+    private fun writeEpub(
+        target: File,
+        secondChapter: String = chapter(late),
+        extraChapters: Int = 0,
+        extraChapter: String = chapter(late),
+    ) {
+        val extra = (1..extraChapters).map { "extra$it" }
         ZipOutputStream(target.outputStream()).use { zip ->
             val mimetype = "application/epub+zip".toByteArray()
             zip.setMethod(ZipOutputStream.STORED)
@@ -156,8 +217,11 @@ class QuoteScannerTest {
                     <item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>
                     <item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>
                     <item id="two" href="two.xhtml" media-type="application/xhtml+xml"/>
+                    ${extra.joinToString("") { """<item id="$it" href="$it.xhtml" media-type="application/xhtml+xml"/>""" }}
                   </manifest>
-                  <spine><itemref idref="one"/><itemref idref="two"/></spine>
+                  <spine><itemref idref="one"/><itemref idref="two"/>
+                    ${extra.joinToString("") { """<itemref idref="$it"/>""" }}
+                  </spine>
                 </package>""",
             )
             put(
@@ -170,7 +234,8 @@ class QuoteScannerTest {
                 </ol></nav></body></html>""",
             )
             put("OEBPS/one.xhtml", chapter(early))
-            put("OEBPS/two.xhtml", chapter(late))
+            put("OEBPS/two.xhtml", secondChapter)
+            for (id in extra) put("OEBPS/$id.xhtml", extraChapter)
         }
     }
 }

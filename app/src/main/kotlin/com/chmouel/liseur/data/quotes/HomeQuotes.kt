@@ -63,6 +63,7 @@ data class HomeQuote(
     val locatorJson: String?,
     val highlight: Boolean,
     val annotationId: String? = null,
+    val note: String? = null,
 )
 
 /**
@@ -233,6 +234,7 @@ class HomeQuotes internal constructor(
                     mark.chapter,
                     highlight = true,
                     annotationId = mark.id,
+                    note = mark.note,
                 )
             }
         }
@@ -264,6 +266,7 @@ class HomeQuotes internal constructor(
             locatorJson = picked.locatorJson,
             highlight = picked.highlight,
             annotationId = picked.annotationId,
+            note = DailyQuote.normalizeNote(picked.note),
         )
     }
 
@@ -378,7 +381,7 @@ class HomeQuotes internal constructor(
             ?.let(::ceilingLocator)
             ?.let { json -> runCatching { Locator.fromJSON(JSONObject(json)) }.getOrNull() }
         val found = try {
-            val extracted = opener().withPublication(url) { publication ->
+            val extracted = opener().withPublication(url, maxChapterBytes = 512L * 1024) { publication ->
                 QuoteScanner.extract(publication, point, until = place)
             }
             extracted?.let(QuoteScanner::score).orEmpty()
@@ -510,6 +513,8 @@ internal data class FoundLine(
 @OptIn(ExperimentalReadiumApi::class)
 internal object QuoteScanner {
     private const val CONTEXT = 40
+    private const val MAX_TEXT_CHARS = 1024 * 1024
+    private const val MAX_BLOCKS = 8192
 
     internal class Block(val text: String, val locator: Locator, val path: String?, val end: Double)
 
@@ -548,6 +553,7 @@ internal object QuoteScanner {
         }?.takeIf { !whole }
         val blocks = ArrayList<Block>()
         var held: Pair<String, Locator>? = null
+        var retainedChars = 0
         while (true) {
             currentCoroutineContext().ensureActive()
             val element = iterator.nextOrNull() ?: break
@@ -566,6 +572,12 @@ internal object QuoteScanner {
                 ?.takeUnless { it.role is Content.TextElement.Role.Heading || it.role == Content.TextElement.Role.Footnote }
                 ?.let { text -> text.segments.joinToString("") { it.text }.trim() to text.locator }
                 ?.takeIf { it.first.isNotEmpty() }
+            val chars = held?.first?.length ?: 0
+            if (blocks.size >= MAX_BLOCKS || chars > MAX_TEXT_CHARS - retainedChars) {
+                held = null
+                break
+            }
+            retainedChars += chars
         }
         if (whole) held?.let { (text, locator) -> blocks += Block(text, locator, pathOf(locator), 1.0) }
         return Extracted(

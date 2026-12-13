@@ -1,5 +1,6 @@
 package com.chmouel.liseur.domain.quotes
 
+import com.chmouel.liseur.reader.annotations.NoteMarkdown
 import kotlin.random.Random
 
 /** Something a book could be quoted with on Home. */
@@ -13,6 +14,7 @@ data class QuoteCandidate(
     /** The reader's own highlight rather than a line found in the text. */
     val highlight: Boolean = false,
     val annotationId: String? = null,
+    val note: String? = null,
 )
 
 /**
@@ -89,4 +91,12 @@ object DailyQuote {
         val kept = if (space > max / 2) cut.substring(0, space) else cut
         return kept.trimEnd(',', ';', ':', ' ', '—', '–', '-') + "…"
     }
+
+    fun normalizeNote(note: String?): String? =
+        note
+            ?.let { NoteMarkdown.render(it).text }
+            ?.replace(INVISIBLE, "")
+            ?.replace(Regex("[\\s\\p{Zs}]+"), " ")
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
 }

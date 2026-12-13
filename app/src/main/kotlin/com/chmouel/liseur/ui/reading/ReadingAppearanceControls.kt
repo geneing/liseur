@@ -2,90 +2,126 @@ package com.chmouel.liseur.ui.reading
 
 import android.os.Build
 import android.view.WindowManager
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.BrightnessHigh
 import androidx.compose.material.icons.outlined.BrightnessLow
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Bedtime
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenu
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.chmouel.liseur.R
-import com.chmouel.liseur.data.settings.EdgeBrightness
-import com.chmouel.liseur.data.settings.ReaderOrientation
-import com.chmouel.liseur.data.settings.TypographyRange
-import java.text.NumberFormat
-import kotlin.math.roundToInt
+import com.chmouel.liseur.data.settings.BrightnessSlot
 import com.chmouel.liseur.data.settings.ColumnMode
-import com.chmouel.liseur.data.settings.PageTurnStyle
-import com.chmouel.liseur.data.settings.FooterMode
+import com.chmouel.liseur.data.settings.EdgeBrightness
 import com.chmouel.liseur.data.settings.FooterField
-import com.chmouel.liseur.data.settings.FooterSlot
+import com.chmouel.liseur.data.settings.FooterMode
+import com.chmouel.liseur.data.settings.PageTurnStyle
 import com.chmouel.liseur.data.settings.ReaderFont
-import com.chmouel.liseur.reader.chrome.PinchResize
+import com.chmouel.liseur.data.settings.ReaderOrientation
 import com.chmouel.liseur.data.settings.ReaderPrefs
 import com.chmouel.liseur.data.settings.ReaderTheme
 import com.chmouel.liseur.data.settings.ReaderThemeChoice
 import com.chmouel.liseur.data.settings.ReadingFont
+import com.chmouel.liseur.data.settings.currentMinutesOfDay
 import com.chmouel.liseur.data.settings.fonts.UserFont
+import com.chmouel.liseur.data.settings.formatHex
+import com.chmouel.liseur.data.settings.formatMinutesOfDay
+import com.chmouel.liseur.data.settings.parseHexColor
+import com.chmouel.liseur.reader.chrome.PinchResize
+import com.chmouel.liseur.reader.chrome.ULTRA_DIM_THRESHOLD
 import com.chmouel.liseur.ui.LocalEInk
 import com.chmouel.liseur.ui.Segment
 import com.chmouel.liseur.ui.SegmentedChoiceRow
-import com.chmouel.liseur.ui.widthClass
+import com.chmouel.liseur.ui.theme.contrastRatio
+import kotlinx.coroutines.delay
+import java.text.NumberFormat
+import kotlin.math.roundToInt
 
 /*
  * The controls that say how a page looks, in one place.
@@ -99,11 +135,19 @@ import com.chmouel.liseur.ui.widthClass
  */
 
 @Composable
-fun ReadingSectionLabel(text: String) {
+fun ReadingSectionLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = maxLines,
+        overflow = overflow,
+        modifier = modifier,
     )
 }
 
@@ -145,157 +189,1124 @@ fun FixedLayoutNotice() {
  * asked for Dark outright stay visibly different states.
  */
 @Composable
+fun rememberCurrentMinutesOfDay(active: Boolean): Int {
+    var minutes by remember { mutableIntStateOf(currentMinutesOfDay()) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        minutes = currentMinutesOfDay()
+        while (true) {
+            val nowMillis = System.currentTimeMillis()
+            val delayMillis = (60_000L - (nowMillis % 60_000L)).coerceIn(1_000L, 60_000L)
+            delay(delayMillis)
+            minutes = currentMinutesOfDay()
+        }
+    }
+    return minutes
+}
+
+private val CuratedAccentSwatches = listOf(
+    Color(0xFF4CAF50),
+    Color(0xFF2196F3),
+    Color(0xFF009688),
+    Color(0xFFFF9800),
+    Color(0xFFE91E63),
+    Color(0xFF9C27B0),
+)
+
+@Composable
 fun ReadingThemeRow(
-    selected: ReaderThemeChoice,
+    prefs: ReaderPrefs,
     resolved: ReaderTheme,
     onSelected: (ReaderThemeChoice) -> Unit,
+    onLightThemeSelected: (ReaderTheme.Preset) -> Unit = {},
+    onDarkThemeSelected: (ReaderTheme.Preset) -> Unit = {},
+    onAutoNightModeChanged: (Boolean) -> Unit = {},
+    onNightScheduleChanged: (Int, Int) -> Unit = { _, _ -> },
+    onCustomAccentChanged: (Int?) -> Unit = {},
+    onDimImagesInDarkChanged: (Boolean) -> Unit = {},
 ) {
     val eInk = LocalEInk.current
-    var lowLightOpen by rememberSaveable { mutableStateOf(false) }
-    val scroll = rememberScrollState()
-    // The Low light swatch ends past a phone's edge; keep it in view
-    // while it is the one in use or its previews are open.
-    val keepEndInView = selected.isLowLight || lowLightOpen
-    LaunchedEffect(keepEndInView) {
-        if (keepEndInView) scroll.animateScrollTo(scroll.maxValue)
-    }
+    var menuDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var hexDialogOpen by rememberSaveable { mutableStateOf(false) }
+
+    val selected = prefs.themeChoice
+    val effectiveCustom = (selected as? ReaderThemeChoice.Custom)?.theme ?: prefs.customTheme
+    val lightPalette = ReaderThemeChoice.fromPreset(prefs.lightTheme).resolve(appIsDark = false, eInk = eInk)
+    val darkPalette = ReaderThemeChoice.fromPreset(prefs.darkTheme).resolve(appIsDark = true, eInk = eInk)
+
+    val isAutoSelected = !prefs.autoNightMode && selected == ReaderThemeChoice.FOLLOW_APP
+    val showNightSwatch = !eInk && prefs.darkTheme != ReaderTheme.NOCTURNE
+    val isNightSelected = showNightSwatch && !prefs.autoNightMode && selected == ReaderThemeChoice.NOCTURNE
+    val isLightSelected = !prefs.autoNightMode &&
+        selected !is ReaderThemeChoice.Custom &&
+        !isAutoSelected &&
+        !isNightSelected &&
+        !resolved.isDarkPage &&
+        resolved == lightPalette
+    val isDarkSelected = !prefs.autoNightMode &&
+        selected !is ReaderThemeChoice.Custom &&
+        !isAutoSelected &&
+        !isNightSelected &&
+        resolved.isDarkPage &&
+        resolved == darkPalette
+    val isCustomSelected = !isAutoSelected && !isLightSelected && !isDarkSelected && !isNightSelected
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ReadingSectionLabel(stringResource(R.string.settings_theme))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Top,
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(scroll),
+                .selectableGroup(),
         ) {
-            val shownFallback = !selected.offeredOn(eInk)
-            ReaderThemeChoice.everyday.forEach { choice ->
-                val palette = choice.palette ?: resolved
-                // A hidden saved choice marks the palette it falls back to.
+            val autoBg = if (isAutoSelected) resolved.background else MaterialTheme.colorScheme.surfaceContainerLow
+            val autoFg = if (isAutoSelected) resolved.foreground else MaterialTheme.colorScheme.onSurfaceVariant
+            ThemeSwatch(
+                background = autoBg,
+                selected = isAutoSelected,
+                label = stringResource(R.string.reader_theme_auto_short),
+                onClick = { onSelected(ReaderThemeChoice.FOLLOW_APP) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    Icons.Outlined.BrightnessAuto,
+                    contentDescription = null,
+                    tint = autoFg,
+                )
+            }
+            ThemeSwatch(
+                background = lightPalette.background,
+                selected = isLightSelected,
+                label = stringResource(R.string.reader_theme_light),
+                onClick = { onSelected(ReaderThemeChoice.fromPreset(prefs.lightTheme)) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = "Aa",
+                    color = lightPalette.foreground,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            ThemeSwatch(
+                background = darkPalette.background,
+                selected = isDarkSelected,
+                label = stringResource(R.string.reader_theme_dark),
+                onClick = { onSelected(ReaderThemeChoice.fromPreset(prefs.darkTheme)) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = "Aa",
+                    color = darkPalette.foreground,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            if (showNightSwatch) {
                 ThemeSwatch(
-                    background = palette.background,
-                    selected = choice == selected || (shownFallback && choice.palette == resolved),
-                    label = stringResource(choice.label),
-                    onClick = { onSelected(choice) },
+                    background = ReaderTheme.NOCTURNE.background,
+                    selected = isNightSelected,
+                    label = stringResource(R.string.reader_theme_quick_night),
+                    onClick = { onSelected(ReaderThemeChoice.NOCTURNE) },
+                    modifier = Modifier.weight(1f),
                 ) {
-                    if (choice.palette == null) {
+                    Text(
+                        text = "Aa",
+                        color = ReaderTheme.NOCTURNE.foreground,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+            }
+            val customSwatchBg = when {
+                selected is ReaderThemeChoice.Custom && !eInk -> selected.theme.background
+                isCustomSelected -> resolved.background
+                effectiveCustom != null && !eInk -> effectiveCustom.background
+                else -> MaterialTheme.colorScheme.surfaceContainerLow
+            }
+            val customSwatchFg = when {
+                selected is ReaderThemeChoice.Custom && !eInk -> selected.theme.foreground
+                isCustomSelected -> resolved.foreground
+                effectiveCustom != null && !eInk -> effectiveCustom.foreground
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            ThemeSwatch(
+                background = customSwatchBg,
+                selected = isCustomSelected,
+                label = stringResource(R.string.reader_theme_custom_short),
+                onClick = { menuDialogOpen = true },
+                modifier = Modifier.weight(1f),
+            ) {
+                when {
+                    selected is ReaderThemeChoice.Custom && !eInk -> {
+                        Text(
+                            text = "Aa",
+                            color = customSwatchFg,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    prefs.autoNightMode -> {
                         Icon(
                             Icons.Outlined.BrightnessAuto,
                             contentDescription = null,
-                            tint = palette.foreground,
+                            tint = customSwatchFg,
                         )
-                    } else {
-                        Text(
-                            text = "Aa",
-                            color = palette.foreground,
-                            style = MaterialTheme.typography.titleMedium,
+                    }
+                    else -> {
+                        Icon(
+                            Icons.Outlined.Tune,
+                            contentDescription = null,
+                            tint = customSwatchFg,
                         )
                     }
                 }
             }
-            if (!eInk) {
-                // Stands in for the warm themes: wears the one in use,
-                // and opens their previews below the row.
-                val warm = selected.palette?.takeIf { selected.isLowLight }
-                ThemeSwatch(
-                    background = warm?.background ?: MaterialTheme.colorScheme.surfaceVariant,
-                    selected = warm != null,
-                    label = stringResource(R.string.reader_low_light),
-                    onClick = { lowLightOpen = !lowLightOpen },
+        }
+
+        val statusSummary: String? = when {
+            selected is ReaderThemeChoice.Custom && !eInk -> stringResource(
+                R.string.reader_theme_custom_summary,
+                formatHex(selected.theme.foreground),
+                formatHex(selected.theme.background),
+            )
+            prefs.autoNightMode -> stringResource(
+                R.string.reader_theme_auto_night_summary,
+                formatMinutesOfDay(prefs.nightStartMinutes),
+                formatMinutesOfDay(prefs.nightEndMinutes),
+            )
+            selected == ReaderThemeChoice.FOLLOW_APP -> stringResource(
+                R.string.reader_theme_follow_system_summary,
+                stringResource(prefs.lightTheme.label),
+                stringResource(prefs.darkTheme.label),
+            )
+            resolved is ReaderTheme.Preset &&
+                resolved != ReaderTheme.LIGHT &&
+                resolved != ReaderTheme.DARK &&
+                resolved != ReaderTheme.NOCTURNE -> stringResource(resolved.label)
+            else -> null
+        }
+
+        if (statusSummary != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = statusSummary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = if (selected is ReaderThemeChoice.Custom && !eInk) {
+                        FontFamily.Monospace
+                    } else {
+                        null
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        if (selected is ReaderThemeChoice.Custom && !eInk) {
+                            hexDialogOpen = true
+                        } else {
+                            menuDialogOpen = true
+                        }
+                    },
                 ) {
-                    Icon(
-                        if (lowLightOpen) Icons.Outlined.ExpandLess else Icons.Outlined.Bedtime,
-                        contentDescription = null,
-                        tint = warm?.foreground ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text(text = stringResource(R.string.reader_theme_custom_edit))
                 }
             }
         }
-        if (selected == ReaderThemeChoice.FOLLOW_APP) {
-            // The one theme whose swatch cannot show what it is: it
-            // borrows another's colours, so it has to say so in words.
-            Text(
-                text = stringResource(R.string.reader_theme_auto_detail),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    }
+
+    if (menuDialogOpen) {
+        ReaderThemeCustomizationDialog(
+            prefs = prefs,
+            resolved = resolved,
+            eInk = eInk,
+            onFollowSystemChanged = { enabled ->
+                if (enabled) {
+                    onSelected(ReaderThemeChoice.FOLLOW_APP)
+                } else {
+                    val activePreset = if (resolved.isDarkPage) prefs.darkTheme else prefs.lightTheme
+                    onSelected(ReaderThemeChoice.fromPreset(activePreset))
+                }
+            },
+            onAutoNightModeChanged = onAutoNightModeChanged,
+            onNightScheduleChanged = onNightScheduleChanged,
+            onSelectLightPreset = { preset ->
+                onLightThemeSelected(preset)
+                val manualMode = !prefs.autoNightMode && selected != ReaderThemeChoice.FOLLOW_APP
+                if (manualMode && (!resolved.isDarkPage || selected is ReaderThemeChoice.Custom)) {
+                    onSelected(ReaderThemeChoice.fromPreset(preset))
+                }
+            },
+            onSelectDarkPreset = { preset ->
+                onDarkThemeSelected(preset)
+                val manualMode = !prefs.autoNightMode && selected != ReaderThemeChoice.FOLLOW_APP
+                if (manualMode && (resolved.isDarkPage || selected is ReaderThemeChoice.Custom)) {
+                    onSelected(ReaderThemeChoice.fromPreset(preset))
+                }
+            },
+            onOpenCustomHex = {
+                menuDialogOpen = false
+                hexDialogOpen = true
+            },
+            onCustomAccentChanged = onCustomAccentChanged,
+            onDimImagesInDarkChanged = onDimImagesInDarkChanged,
+            onDismiss = { menuDialogOpen = false },
+        )
+    }
+
+    if (hexDialogOpen && !eInk) {
+        CustomThemeDialog(
+            initialTheme = effectiveCustom ?: resolved,
+            resolved = resolved,
+            onApply = { custom ->
+                hexDialogOpen = false
+                onSelected(ReaderThemeChoice.Custom(custom))
+            },
+            onDismiss = { hexDialogOpen = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReaderThemeCustomizationDialog(
+    prefs: ReaderPrefs,
+    resolved: ReaderTheme,
+    eInk: Boolean,
+    onFollowSystemChanged: (Boolean) -> Unit,
+    onAutoNightModeChanged: (Boolean) -> Unit,
+    onNightScheduleChanged: (Int, Int) -> Unit,
+    onSelectLightPreset: (ReaderTheme.Preset) -> Unit,
+    onSelectDarkPreset: (ReaderTheme.Preset) -> Unit,
+    onOpenCustomHex: () -> Unit,
+    onCustomAccentChanged: (Int?) -> Unit,
+    onDimImagesInDarkChanged: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var pickingStart by rememberSaveable { mutableStateOf(false) }
+    var pickingEnd by rememberSaveable { mutableStateOf(false) }
+
+    val followSystem = !prefs.autoNightMode && prefs.themeChoice == ReaderThemeChoice.FOLLOW_APP
+    val lightPresets = remember(eInk) {
+        ReaderTheme.Preset.lightPresets.filter { !eInk || !it.isHued }
+    }
+    val darkPresets = remember(eInk) {
+        ReaderTheme.Preset.darkPresets.filter { !eInk || !it.isHued }
+    }
+
+    val dialogScheme = if (resolved.isDarkPage) darkColorScheme() else lightColorScheme()
+    MaterialTheme(
+        colorScheme = dialogScheme,
+    ) {
+        val sectionColor = prefs.customAccent?.takeIf {
+            !eInk && contrastRatio(it, dialogScheme.surfaceContainerHigh) >= 4.5
+        } ?: dialogScheme.primary
+
+        Dialog(onDismissRequest = onDismiss) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = dialogScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .toggleable(
+                                    value = followSystem,
+                                    role = Role.Switch,
+                                    onValueChange = onFollowSystemChanged,
+                                ),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.reader_theme_follow_system),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(
+                                checked = followSystem,
+                                onCheckedChange = null,
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .toggleable(
+                                    value = prefs.autoNightMode,
+                                    role = Role.Switch,
+                                    onValueChange = onAutoNightModeChanged,
+                                ),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.reader_theme_auto_night),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = stringResource(R.string.reader_theme_auto_night_detail),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = prefs.autoNightMode,
+                                onCheckedChange = null,
+                            )
+                        }
+
+                        if (prefs.autoNightMode) {
+                            Column {
+                                ScheduleTimeRow(
+                                    label = stringResource(R.string.reader_theme_auto_night_start),
+                                    minutes = prefs.nightStartMinutes,
+                                    onClick = { pickingStart = true },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                ScheduleTimeRow(
+                                    label = stringResource(R.string.reader_theme_auto_night_end),
+                                    minutes = prefs.nightEndMinutes,
+                                    onClick = { pickingEnd = true },
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = stringResource(R.string.reader_theme_section_light),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = sectionColor,
+                        )
+                        PresetSwatchGrid(
+                            presets = lightPresets,
+                            selected = prefs.lightTheme,
+                            ringColor = Color(0xFFD47B6A),
+                            onSelect = onSelectLightPreset,
+                        )
+
+                        Text(
+                            text = stringResource(R.string.reader_theme_section_dark),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = sectionColor,
+                        )
+                        PresetSwatchGrid(
+                            presets = darkPresets,
+                            selected = prefs.darkTheme,
+                            ringColor = Color(0xFF73B878),
+                            onSelect = onSelectDarkPreset,
+                        )
+
+                        if (!eInk) {
+                            val activeCustom = (prefs.themeChoice as? ReaderThemeChoice.Custom)?.theme
+                                ?: prefs.customTheme
+                            Text(
+                                text = stringResource(R.string.reader_theme_section_custom_colors),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = sectionColor,
+                            )
+                            OutlinedButton(
+                                onClick = onOpenCustomHex,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Palette,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = if (activeCustom != null) {
+                                        stringResource(
+                                            R.string.reader_theme_custom_summary,
+                                            formatHex(activeCustom.foreground),
+                                            formatHex(activeCustom.background),
+                                        )
+                                    } else {
+                                        stringResource(R.string.reader_theme_custom_colors_button)
+                                    },
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
+
+                            Text(
+                                text = stringResource(R.string.reader_theme_section_accent),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = sectionColor,
+                            )
+                            val customAccentActive = prefs.customAccentRgb != null
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .toggleable(
+                                        value = customAccentActive,
+                                        role = Role.Switch,
+                                        onValueChange = { enabled ->
+                                            if (!enabled) {
+                                                onCustomAccentChanged(null)
+                                            } else {
+                                                val defaultAccent = CuratedAccentSwatches.first()
+                                                onCustomAccentChanged(defaultAccent.toArgb() and 0xFFFFFF)
+                                            }
+                                        },
+                                    ),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.reader_theme_use_custom_accent),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = customAccentActive,
+                                    onCheckedChange = null,
+                                )
+                            }
+
+                            if (customAccentActive) {
+                                CustomAccentPicker(
+                                    currentAccent = prefs.customAccent ?: CuratedAccentSwatches.first(),
+                                    onAccentSelected = { color ->
+                                        onCustomAccentChanged(color.toArgb() and 0xFFFFFF)
+                                    },
+                                )
+                            }
+
+                            Text(
+                                text = stringResource(R.string.reader_theme_section_night_reading),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = sectionColor,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .toggleable(
+                                        value = prefs.dimImagesInDark,
+                                        role = Role.Switch,
+                                        onValueChange = onDimImagesInDarkChanged,
+                                    ),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.reader_theme_dim_images),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.reader_theme_dim_images_detail),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = prefs.dimImagesInDark,
+                                    onCheckedChange = null,
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                    ) {
+                        TextButton(onClick = onDismiss) {
+                            Text(
+                                text = stringResource(R.string.reader_theme_ok),
+                                color = sectionColor,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (pickingStart) {
+            NightScheduleTimePickerDialog(
+                title = stringResource(R.string.reader_theme_auto_night_start),
+                initialMinutes = prefs.nightStartMinutes,
+                onConfirm = { minutes ->
+                    pickingStart = false
+                    onNightScheduleChanged(minutes, prefs.nightEndMinutes)
+                },
+                onDismiss = { pickingStart = false },
             )
         }
-        AnimatedVisibility(visible = lowLightOpen && !eInk) {
-            LowLightPreviews(selected = selected, onSelected = onSelected)
+
+        if (pickingEnd) {
+            NightScheduleTimePickerDialog(
+                title = stringResource(R.string.reader_theme_auto_night_end),
+                initialMinutes = prefs.nightEndMinutes,
+                onConfirm = { minutes ->
+                    pickingEnd = false
+                    onNightScheduleChanged(prefs.nightStartMinutes, minutes)
+                },
+                onDismiss = { pickingEnd = false },
+            )
         }
     }
 }
 
-/**
- * The warm night palettes, each previewed as a short passage set in its
- * own colours, so the choice is made by reading rather than by swatch.
- *
- * See `docs/adr/0069-warm-night-reading-themes.md`.
- */
 @Composable
-private fun LowLightPreviews(
-    selected: ReaderThemeChoice,
-    onSelected: (ReaderThemeChoice) -> Unit,
+private fun ScheduleTimeRow(
+    label: String,
+    minutes: Int,
+    onClick: () -> Unit,
 ) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(top = 4.dp),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 8.dp),
     ) {
-        ReadingSectionLabel(stringResource(R.string.reader_low_light))
-        ReadingSupportingText(stringResource(R.string.reader_low_light_hint))
-        val sample = stringResource(R.string.reader_low_light_sample)
-        ReaderThemeChoice.lowLight.forEach { choice ->
-            val palette = choice.palette ?: return@forEach
-            val isSelected = choice == selected
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = palette.background,
-                border = BorderStroke(
-                    width = if (isSelected) 3.dp else 1.dp,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    },
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(
-                        selected = isSelected,
-                        role = Role.RadioButton,
-                        onClick = { onSelected(choice) },
-                    ),
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = formatMinutesOfDay(minutes),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun PresetSwatchGrid(
+    presets: List<ReaderTheme.Preset>,
+    selected: ReaderTheme.Preset,
+    ringColor: Color,
+    onSelect: (ReaderTheme.Preset) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        presets.chunked(4).forEach { rowPresets ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = stringResource(choice.label),
-                            color = palette.foreground,
-                            style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (isSelected) {
-                            Icon(
-                                Icons.Filled.Check,
-                                contentDescription = null,
-                                tint = palette.foreground,
-                                modifier = Modifier.size(18.dp),
-                            )
+                rowPresets.forEach { preset ->
+                    val isSelected = preset == selected
+                    val name = stringResource(preset.label)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = preset.background,
+                            border = BorderStroke(
+                                width = if (isSelected) 2.5.dp else 1.5.dp,
+                                color = ringColor,
+                            ),
+                            modifier = Modifier
+                                .size(54.dp)
+                                .selectable(
+                                    selected = isSelected,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelect(preset) },
+                                )
+                                .semantics { contentDescription = name },
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.clearAndSetSemantics {},
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = preset.foreground,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Aa",
+                                        color = preset.foreground,
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                }
+                            }
                         }
                     }
-                    Text(
-                        text = sample,
-                        color = palette.foreground,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Serif,
-                    )
+                }
+                repeat(4 - rowPresets.size) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CustomAccentPicker(
+    currentAccent: Color,
+    onAccentSelected: (Color) -> Unit,
+) {
+    var accentHex by rememberSaveable {
+        mutableStateOf(formatHex(currentAccent).removePrefix("#"))
+    }
+    var accentHsv by rememberSaveable(stateSaver = HsvColorSaver) {
+        mutableStateOf((parseHexColor(accentHex) ?: currentAccent).toHsv())
+    }
+    var isDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(currentAccent) {
+        if (isDragging) return@LaunchedEffect
+        val currentRgb = currentAccent.toArgb() and 0xFFFFFF
+        if ((accentHsv.toColor().toArgb() and 0xFFFFFF) != currentRgb) {
+            accentHsv = currentAccent.toHsv(
+                fallbackHue = accentHsv.hue,
+                fallbackSaturation = accentHsv.saturation,
+            )
+        }
+        val parsedHex = parseHexColor(accentHex)
+        if (parsedHex != null && (parsedHex.toArgb() and 0xFFFFFF) != currentRgb) {
+            accentHex = formatHex(currentAccent).removePrefix("#")
+        }
+    }
+    val parsed = parseHexColor(accentHex)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            CuratedAccentSwatches.forEach { swatch ->
+                val isSelected = (swatch.toArgb() and 0xFFFFFF) == (currentAccent.toArgb() and 0xFFFFFF)
+                val hexLabel = formatHex(swatch)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = {
+                                accentHex = hexLabel.removePrefix("#")
+                                accentHsv = swatch.toHsv(
+                                    fallbackHue = accentHsv.hue,
+                                    fallbackSaturation = accentHsv.saturation,
+                                )
+                                onAccentSelected(swatch)
+                            },
+                        )
+                        .semantics { contentDescription = hexLabel },
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = swatch,
+                        border = BorderStroke(
+                            width = if (isSelected) 2.5.dp else 1.dp,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
+                        ),
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isSelected) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = if (contrastRatio(Color.White, swatch) >= contrastRatio(Color.Black, swatch)) {
+                                        Color.White
+                                    } else {
+                                        Color.Black
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        HsvColorWheelPicker(
+            hsv = accentHsv,
+            onHsvChange = { newHsv ->
+                accentHsv = newHsv
+                accentHex = formatHex(newHsv.toColor()).removePrefix("#")
+            },
+            onHsvChangeFinished = { finalHsv ->
+                accentHsv = finalHsv
+                val color = finalHsv.toColor()
+                accentHex = formatHex(color).removePrefix("#")
+                onAccentSelected(color)
+            },
+            onDragStateChange = { dragging ->
+                isDragging = dragging
+            },
+            wheelSize = 160.dp,
+        )
+        HexColorField(
+            label = stringResource(R.string.reader_theme_accent_hex),
+            value = accentHex,
+            swatchColor = parsed ?: currentAccent,
+            isValid = parsed != null,
+            onValueChange = { raw ->
+                val clean = sanitizeHexInput(raw)
+                accentHex = clean
+                parseHexColor(clean)?.let { color ->
+                    accentHsv = color.toHsv(
+                        fallbackHue = accentHsv.hue,
+                        fallbackSaturation = accentHsv.saturation,
+                    )
+                    onAccentSelected(color)
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NightScheduleTimePickerDialog(
+    title: String,
+    initialMinutes: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val clamped = initialMinutes.coerceIn(0, 1439)
+    val state = rememberTimePickerState(
+        initialHour = clamped / 60,
+        initialMinute = clamped % 60,
+        is24Hour = true,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                TimePicker(state = state)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(state.hour * 60 + state.minute) }) {
+                Text(stringResource(R.string.reader_theme_ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(android.R.string.cancel))
+            }
+        },
+    )
+}
+
+private enum class CustomColorTarget {
+    TEXT,
+    PAGE,
+}
+
+@Composable
+private fun CustomThemeDialog(
+    initialTheme: ReaderTheme,
+    resolved: ReaderTheme,
+    onApply: (ReaderTheme.Custom) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var textHex by rememberSaveable {
+        mutableStateOf(formatHex(initialTheme.foreground).removePrefix("#"))
+    }
+    var pageHex by rememberSaveable {
+        mutableStateOf(formatHex(initialTheme.background).removePrefix("#"))
+    }
+    var activeTarget by rememberSaveable { mutableStateOf(CustomColorTarget.TEXT) }
+    var textHsv by rememberSaveable(stateSaver = HsvColorSaver) {
+        mutableStateOf((parseHexColor(textHex) ?: initialTheme.foreground).toHsv())
+    }
+    var pageHsv by rememberSaveable(stateSaver = HsvColorSaver) {
+        mutableStateOf((parseHexColor(pageHex) ?: initialTheme.background).toHsv())
+    }
+
+    val parsedText = parseHexColor(textHex)
+    val parsedPage = parseHexColor(pageHex)
+    val previewTheme = ReaderTheme.Custom(
+        background = parsedPage ?: pageHsv.toColor(),
+        foreground = parsedText ?: textHsv.toColor(),
+    )
+    val ratio = contrastRatio(previewTheme.foreground, previewTheme.background)
+    val canApply = parsedText != null && parsedPage != null
+
+    // Wrap the dialog in a standard light or dark scheme so inputs, labels,
+    // and buttons stay readable even if a zero-contrast custom theme was
+    // previously applied; candidate custom colours stay inside the preview card.
+    MaterialTheme(
+        colorScheme = if (resolved.isDarkPage) darkColorScheme() else lightColorScheme(),
+    ) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.reader_theme_custom_title)) },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = previewTheme.background,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.reader_low_light_sample),
+                                color = previewTheme.foreground,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Serif,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val footerTint = previewTheme.faded(0.6f)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.footer_page, 12, 340),
+                                    color = footerTint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                LinearProgressIndicator(
+                                    progress = { 12f / 340f },
+                                    color = footerTint,
+                                    trackColor = footerTint.copy(alpha = 0.25f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(2.dp),
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (ratio < 4.5) {
+                            Icon(
+                                Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Text(
+                            text = when {
+                                ratio >= 7.0 -> stringResource(R.string.reader_theme_custom_contrast_aaa, ratio)
+                                ratio >= 4.5 -> stringResource(R.string.reader_theme_custom_contrast_aa, ratio)
+                                else -> stringResource(R.string.reader_theme_custom_contrast_low, ratio)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    SegmentedChoiceRow(modifier = Modifier.fillMaxWidth()) {
+                        Segment(
+                            index = 0,
+                            count = 2,
+                            selected = activeTarget == CustomColorTarget.TEXT,
+                            onClick = { activeTarget = CustomColorTarget.TEXT },
+                        ) {
+                            Text(stringResource(R.string.reader_theme_custom_text))
+                        }
+                        Segment(
+                            index = 1,
+                            count = 2,
+                            selected = activeTarget == CustomColorTarget.PAGE,
+                            onClick = { activeTarget = CustomColorTarget.PAGE },
+                        ) {
+                            Text(stringResource(R.string.reader_theme_custom_page))
+                        }
+                    }
+                    HsvColorWheelPicker(
+                        hsv = if (activeTarget == CustomColorTarget.TEXT) textHsv else pageHsv,
+                        onHsvChange = { newHsv ->
+                            val hex = formatHex(newHsv.toColor()).removePrefix("#")
+                            if (activeTarget == CustomColorTarget.TEXT) {
+                                textHsv = newHsv
+                                textHex = hex
+                            } else {
+                                pageHsv = newHsv
+                                pageHex = hex
+                            }
+                        },
+                        wheelSize = 168.dp,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            HexColorField(
+                                label = stringResource(R.string.reader_theme_custom_text),
+                                value = textHex,
+                                swatchColor = previewTheme.foreground,
+                                isValid = parsedText != null,
+                                onValueChange = { raw ->
+                                    val clean = sanitizeHexInput(raw)
+                                    textHex = clean
+                                    parseHexColor(clean)?.let { color ->
+                                        textHsv = color.toHsv(
+                                            fallbackHue = textHsv.hue,
+                                            fallbackSaturation = textHsv.saturation,
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.onFocusChanged {
+                                    if (it.isFocused) activeTarget = CustomColorTarget.TEXT
+                                },
+                            )
+                            HexColorField(
+                                label = stringResource(R.string.reader_theme_custom_page),
+                                value = pageHex,
+                                swatchColor = previewTheme.background,
+                                isValid = parsedPage != null,
+                                onValueChange = { raw ->
+                                    val clean = sanitizeHexInput(raw)
+                                    pageHex = clean
+                                    parseHexColor(clean)?.let { color ->
+                                        pageHsv = color.toHsv(
+                                            fallbackHue = pageHsv.hue,
+                                            fallbackSaturation = pageHsv.saturation,
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.onFocusChanged {
+                                    if (it.isFocused) activeTarget = CustomColorTarget.PAGE
+                                },
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val previousText = textHex
+                                textHex = pageHex
+                                pageHex = previousText
+                                val previousHsv = textHsv
+                                textHsv = pageHsv
+                                pageHsv = previousHsv
+                            },
+                        ) {
+                            Icon(
+                                Icons.Outlined.SwapVert,
+                                contentDescription = stringResource(R.string.reader_theme_custom_swap),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = canApply,
+                    onClick = {
+                        if (parsedPage != null && parsedText != null) {
+                            onApply(ReaderTheme.Custom(background = parsedPage, foreground = parsedText))
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.reader_theme_custom_apply))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HexColorField(
+    label: String,
+    value: String,
+    swatchColor: Color,
+    isValid: Boolean,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        singleLine = true,
+        isError = !isValid && value.isNotEmpty(),
+        leadingIcon = {
+            Surface(
+                shape = CircleShape,
+                color = swatchColor,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.size(28.dp),
+            ) {}
+        },
+        prefix = {
+            Text(
+                text = "#",
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Characters,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Ascii,
+        ),
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
+internal fun sanitizeHexInput(raw: String): String =
+    raw.trim()
+        .removePrefix("#")
+        .uppercase(java.util.Locale.ROOT)
 
 @Composable
 private fun ThemeSwatch(
@@ -303,25 +1314,54 @@ private fun ThemeSwatch(
     selected: Boolean,
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        shape = CircleShape,
-        color = background,
-        border = BorderStroke(
-            width = if (selected) 3.dp else 1.dp,
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(vertical = 2.dp),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = background,
+            border = BorderStroke(
+                width = if (selected) 3.dp else 1.dp,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+            ),
+            modifier = Modifier.size(44.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.clearAndSetSemantics {},
+            ) {
+                content()
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
             color = if (selected) {
                 MaterialTheme.colorScheme.primary
             } else {
-                MaterialTheme.colorScheme.outlineVariant
+                MaterialTheme.colorScheme.onSurfaceVariant
             },
-        ),
-        modifier = Modifier
-            .size(56.dp)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = label },
-    ) {
-        Box(contentAlignment = Alignment.Center) { content() }
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -372,7 +1412,7 @@ fun ReadingFontDropdown(
                     // field. Without it the node keeps its `expandable`
                     // semantics and a screen reader announces a menu
                     // that can be opened, which this one cannot.
-                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled),
+                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled),
             )
             ExposedDropdownMenu(
                 expanded = open,
@@ -518,101 +1558,6 @@ internal fun ReadingFont.readingFamily(imported: List<UserFont>): FontFamily? {
 }
 
 /**
- * What each of the reading footer's three slots shows.
- *
- * In the order they appear on the page, so that the sheet reads like
- * the footer does. The two edges share one catalog of figures; the
- * middle keeps the [FooterMode] it has had since the footer had a
- * single slot, because the chapter's name and the smart fallback need
- * room the edges do not have, and because hiding the footer outright
- * belongs to the slot that cannot then be tapped to bring it back.
- */
-@Composable
-fun ReadingFooterControls(
-    footerMode: FooterMode,
-    footerLeft: FooterField,
-    footerRight: FooterField,
-    onModeSelected: (FooterMode) -> Unit,
-    onFieldSelected: (FooterSlot, FooterField) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ReadingSectionLabel(stringResource(R.string.reader_progress))
-        FooterSlotDropdown(
-            label = stringResource(R.string.footer_slot_left),
-            selected = footerLeft,
-            entries = FooterField.entries,
-            labelOf = { it.label },
-            onSelected = { onFieldSelected(FooterSlot.LEFT, it) },
-        )
-        FooterSlotDropdown(
-            label = stringResource(R.string.footer_slot_middle),
-            selected = footerMode,
-            entries = FooterMode.entries,
-            labelOf = { it.label },
-            onSelected = onModeSelected,
-        )
-        FooterSlotDropdown(
-            label = stringResource(R.string.footer_slot_right),
-            selected = footerRight,
-            entries = FooterField.entries,
-            labelOf = { it.label },
-            onSelected = { onFieldSelected(FooterSlot.RIGHT, it) },
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun <T> FooterSlotDropdown(
-    label: String,
-    selected: T,
-    entries: List<T>,
-    labelOf: (T) -> Int,
-    onSelected: (T) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
-    ) {
-        OutlinedTextField(
-            value = stringResource(labelOf(selected)),
-            onValueChange = {},
-            readOnly = true,
-            singleLine = true,
-            label = { Text(label) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
-        )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            entries.forEach { entry ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(labelOf(entry))) },
-                    trailingIcon = {
-                        if (entry == selected) {
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    },
-                    onClick = {
-                        onSelected(entry)
-                        expanded = false
-                    },
-                )
-            }
-        }
-    }
-}
-
-/**
  * How big the text is set.
  *
  * [enabled] is false in a fixed-layout book: Readium gates `fontSize` on
@@ -683,9 +1628,15 @@ val EdgeBrightness.label: Int
 private const val BRIGHTNESS_STEP = 0.1f
 private const val BRIGHTNESS_BOUNDARY_EPSILON = 0.0001f
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ReadingBrightnessSlider(value: Float?, onChanged: (Float?) -> Unit) {
-    var sliderValue by remember(value) { mutableFloatStateOf(value ?: 0.5f) }
+fun ReadingBrightnessSlider(
+    value: Float?,
+    slot: BrightnessSlot = BrightnessSlot.DAY,
+    onChanged: (Float?) -> Unit,
+) {
+    val eInk = LocalEInk.current
+    var sliderValue by remember(value, slot) { mutableFloatStateOf(value ?: 0.5f) }
     fun step(delta: Float) {
         val next = when {
             delta < 0f && sliderValue <= BRIGHTNESS_STEP + BRIGHTNESS_BOUNDARY_EPSILON -> 0f
@@ -695,8 +1646,39 @@ fun ReadingBrightnessSlider(value: Float?, onChanged: (Float?) -> Unit) {
         sliderValue = next
         onChanged(next)
     }
+    val labelRes = when (slot) {
+        BrightnessSlot.DAY -> R.string.reader_brightness
+        BrightnessSlot.DARK -> R.string.reader_brightness_dark
+        BrightnessSlot.NIGHT -> R.string.reader_brightness_night
+    }
+    val isExtraDim = value != null && !eInk && value < ULTRA_DIM_THRESHOLD
+    val statusText = when {
+        value == null -> stringResource(R.string.reader_brightness_status_system)
+        isExtraDim -> stringResource(R.string.reader_brightness_extra_dim)
+        else -> NumberFormat.getPercentInstance().format((value * 100).roundToInt() / 100.0)
+    }
+    val statusColor = if (isExtraDim) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        ReadingSectionLabel(stringResource(R.string.reader_brightness))
+        FlowRow(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            ReadingSectionLabel(
+                text = stringResource(labelRes),
+                modifier = Modifier.padding(end = 8.dp),
+            )
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelMedium,
+                color = statusColor,
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(
                 enabled = sliderValue > BRIGHTNESS_BOUNDARY_EPSILON,
@@ -707,17 +1689,19 @@ fun ReadingBrightnessSlider(value: Float?, onChanged: (Float?) -> Unit) {
                     contentDescription = stringResource(R.string.reader_brightness_decrease),
                 )
             }
-            Slider(
-                value = sliderValue,
-                onValueChange = {
-                    sliderValue = it
-                    onChanged(it)
-                },
-                valueRange = 0f..1f,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp),
-            )
+            key(slot) {
+                Slider(
+                    value = sliderValue,
+                    onValueChange = {
+                        sliderValue = it
+                        onChanged(it)
+                    },
+                    valueRange = 0f..1f,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp),
+                )
+            }
             IconButton(
                 enabled = sliderValue < 1f - BRIGHTNESS_BOUNDARY_EPSILON,
                 onClick = { step(BRIGHTNESS_STEP) },
@@ -737,135 +1721,6 @@ fun ReadingBrightnessSlider(value: Float?, onChanged: (Float?) -> Unit) {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
-            }
-        }
-    }
-}
-
-/**
- * The shape of the text block: line spacing, margins and columns.
- *
- * [showColumns] hides the column count where it cannot apply — a
- * scrolled chapter is one running column, and a phone has no room for
- * two. [showVerticalMargins] hides the top and bottom margins in a
- * scrolled chapter, which has no page edges for them to act on. [enabled] is a different question: all three rules are gated on a
- * reflowable publication, so in a fixed-layout book every row here is
- * greyed and goes on showing what the reader chose.
- */
-@Composable
-fun ReadingLayoutControls(
-    lineHeight: Double?,
-    pageMargins: Double?,
-    topMargin: Double?,
-    bottomMargin: Double?,
-    syncVerticalMargins: Boolean,
-    columnMode: ColumnMode,
-    showColumns: Boolean,
-    showVerticalMargins: Boolean,
-    enabled: Boolean,
-    onLineHeightChanged: (Double?) -> Unit,
-    onPageMarginsChanged: (Double?) -> Unit,
-    onTopMarginChanged: (Double?) -> Unit,
-    onBottomMarginChanged: (Double?) -> Unit,
-    onVerticalMarginsChanged: (Double?) -> Unit,
-    onSyncVerticalMarginsChanged: (Boolean) -> Unit,
-    onColumnModeChanged: (ColumnMode) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ReadingSectionLabel(stringResource(R.string.reader_line_spacing))
-        // A stored value that is none of the three — from an older
-        // build, or a hand-edited row — leaves nothing selected, which
-        // is deliberate: snapping it to the nearest option would change
-        // the page to a setting the reader never chose, and do it
-        // silently, just because they opened this sheet.
-        SegmentedChoiceRow(Modifier.fillMaxWidth()) {
-            val options = listOf(
-                R.string.reader_spacing_compact to 1.2,
-                R.string.reader_spacing_default to null,
-                R.string.reader_spacing_relaxed to 1.8,
-            )
-            options.forEachIndexed { index, (label, v) ->
-                Segment(
-                    index,
-                    options.size,
-                    selected = lineHeight == v,
-                    enabled = enabled,
-                    onClick = { onLineHeightChanged(v) },
-                ) { Text(stringResource(label)) }
-            }
-        }
-        DefaultableSpacingSlider(
-            label = stringResource(R.string.reader_side_margins),
-            value = pageMargins,
-            range = TypographyRange.PAGE_MARGINS,
-            enabled = enabled,
-            note = null,
-            onChanged = onPageMarginsChanged,
-            formatValue = { marginMultiplierLabel(it) },
-        )
-        if (showVerticalMargins) {
-            if (syncVerticalMargins) {
-                DefaultableSpacingSlider(
-                    label = stringResource(R.string.reader_vertical_margins),
-                    value = topMargin,
-                    range = TypographyRange.VERTICAL_MARGINS,
-                    enabled = enabled,
-                    note = null,
-                    onChanged = onVerticalMarginsChanged,
-                    formatValue = { marginDpLabel(it) },
-                )
-            } else {
-                DefaultableSpacingSlider(
-                    label = stringResource(R.string.reader_top_margin),
-                    value = topMargin,
-                    range = TypographyRange.VERTICAL_MARGINS,
-                    enabled = enabled,
-                    note = null,
-                    onChanged = onTopMarginChanged,
-                    formatValue = { marginDpLabel(it) },
-                )
-                DefaultableSpacingSlider(
-                    label = stringResource(R.string.reader_bottom_margin),
-                    value = bottomMargin,
-                    range = TypographyRange.VERTICAL_MARGINS,
-                    enabled = enabled,
-                    note = null,
-                    onChanged = onBottomMarginChanged,
-                    formatValue = { marginDpLabel(it) },
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .toggleable(
-                        value = syncVerticalMargins,
-                        enabled = enabled,
-                        role = Role.Switch,
-                        onValueChange = onSyncVerticalMarginsChanged,
-                    ),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ReadingSectionLabel(stringResource(R.string.reader_sync_vertical_margins))
-                Switch(checked = syncVerticalMargins, onCheckedChange = null, enabled = enabled)
-            }
-        }
-        // Only offered where it can be honoured. Two columns need room
-        // for two columns, and on a phone there is none: the control
-        // would sit there taking a tap and changing nothing.
-        if (showColumns && widthClass().isAtLeastMedium) {
-            ReadingSectionLabel(stringResource(R.string.reader_columns))
-            SegmentedChoiceRow(Modifier.fillMaxWidth()) {
-                val options = ColumnMode.entries
-                options.forEachIndexed { index, mode ->
-                    Segment(
-                        index,
-                        options.size,
-                        selected = columnMode == mode,
-                        enabled = enabled,
-                        onClick = { onColumnModeChanged(mode) },
-                    ) { Text(stringResource(mode.label)) }
-                }
             }
         }
     }
@@ -981,14 +1836,14 @@ fun ReadingOrientationControl(
     }
 }
 
-private val PageTurnStyle.label: Int
+internal val PageTurnStyle.label: Int
     get() = when (this) {
         PageTurnStyle.LIFT -> R.string.reader_page_turn_style_lift
         PageTurnStyle.SLIDE -> R.string.reader_page_turn_style_slide
         PageTurnStyle.NONE -> R.string.reader_page_turn_style_none
     }
 
-private val PageTurnStyle.detail: Int
+internal val PageTurnStyle.detail: Int
     get() = when (this) {
         PageTurnStyle.LIFT -> R.string.reader_page_turn_style_lift_detail
         PageTurnStyle.SLIDE -> R.string.reader_page_turn_style_slide_detail
@@ -1010,16 +1865,46 @@ internal fun ReaderFont.composeFamily(assets: android.content.res.AssetManager):
  * device. Same shape as ThemeMode.label and EInkMode.label in Settings.
  */
 
+val ReaderTheme.Preset.label: Int
+    get() = when (this) {
+        ReaderTheme.Preset.LIGHT -> R.string.reader_theme_light
+        ReaderTheme.Preset.SEPIA -> R.string.reader_theme_sepia
+        ReaderTheme.Preset.DAY -> R.string.reader_theme_day
+        ReaderTheme.Preset.WARM_PAPER -> R.string.reader_theme_warm_paper
+        ReaderTheme.Preset.PARCHMENT -> R.string.reader_theme_parchment
+        ReaderTheme.Preset.SAND -> R.string.reader_theme_sand
+        ReaderTheme.Preset.SAGE -> R.string.reader_theme_sage
+        ReaderTheme.Preset.DARK -> R.string.reader_theme_dark
+        ReaderTheme.Preset.BLACK -> R.string.reader_theme_black
+        ReaderTheme.Preset.AMBER -> R.string.reader_theme_amber
+        ReaderTheme.Preset.NIGHT_RED -> R.string.reader_theme_night_red
+        ReaderTheme.Preset.CHARCOAL -> R.string.reader_theme_charcoal
+        ReaderTheme.Preset.TWILIGHT -> R.string.reader_theme_twilight
+        ReaderTheme.Preset.CONSOLE -> R.string.reader_theme_console
+        ReaderTheme.Preset.MIDNIGHT -> R.string.reader_theme_midnight
+        ReaderTheme.Preset.NOCTURNE -> R.string.reader_theme_nocturne
+    }
+
 val ReaderThemeChoice.label: Int
     get() = when (this) {
-        ReaderThemeChoice.FOLLOW_APP -> R.string.reader_theme_auto
-        ReaderThemeChoice.LIGHT -> R.string.reader_theme_light
-        ReaderThemeChoice.SEPIA -> R.string.reader_theme_sepia
-        ReaderThemeChoice.DARK -> R.string.reader_theme_dark
-        ReaderThemeChoice.BLACK -> R.string.reader_theme_black
-        ReaderThemeChoice.AMBER -> R.string.reader_theme_amber
-        ReaderThemeChoice.NIGHT_RED -> R.string.reader_theme_night_red
-        ReaderThemeChoice.CHARCOAL -> R.string.reader_theme_charcoal
+        ReaderThemeChoice.Preset.FOLLOW_APP -> R.string.reader_theme_auto
+        ReaderThemeChoice.Preset.LIGHT -> R.string.reader_theme_light
+        ReaderThemeChoice.Preset.SEPIA -> R.string.reader_theme_sepia
+        ReaderThemeChoice.Preset.DAY -> R.string.reader_theme_day
+        ReaderThemeChoice.Preset.WARM_PAPER -> R.string.reader_theme_warm_paper
+        ReaderThemeChoice.Preset.PARCHMENT -> R.string.reader_theme_parchment
+        ReaderThemeChoice.Preset.SAND -> R.string.reader_theme_sand
+        ReaderThemeChoice.Preset.SAGE -> R.string.reader_theme_sage
+        ReaderThemeChoice.Preset.DARK -> R.string.reader_theme_dark
+        ReaderThemeChoice.Preset.BLACK -> R.string.reader_theme_black
+        ReaderThemeChoice.Preset.AMBER -> R.string.reader_theme_amber
+        ReaderThemeChoice.Preset.NIGHT_RED -> R.string.reader_theme_night_red
+        ReaderThemeChoice.Preset.CHARCOAL -> R.string.reader_theme_charcoal
+        ReaderThemeChoice.Preset.TWILIGHT -> R.string.reader_theme_twilight
+        ReaderThemeChoice.Preset.CONSOLE -> R.string.reader_theme_console
+        ReaderThemeChoice.Preset.MIDNIGHT -> R.string.reader_theme_midnight
+        ReaderThemeChoice.Preset.NOCTURNE -> R.string.reader_theme_nocturne
+        is ReaderThemeChoice.Custom -> R.string.reader_theme_custom
     }
 
 val ReaderFont.label: Int
@@ -1067,7 +1952,7 @@ val FooterField.label: Int
     }
 
 @Composable
-private fun marginMultiplierLabel(value: Double?): String {
+internal fun marginMultiplierLabel(value: Double?): String {
     val locale = Locale.current
     val format = remember(locale) {
         NumberFormat.getNumberInstance(java.util.Locale.forLanguageTag(locale.toLanguageTag()))
@@ -1084,7 +1969,7 @@ private fun marginMultiplierLabel(value: Double?): String {
 }
 
 @Composable
-private fun marginDpLabel(value: Double?): String = when {
+internal fun marginDpLabel(value: Double?): String = when {
     value == null -> stringResource(R.string.reader_spacing_value_default)
     value == 0.0 -> stringResource(R.string.reader_spacing_value_none)
     else -> stringResource(R.string.reader_margin_dp_value, value.roundToInt())

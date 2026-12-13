@@ -8,8 +8,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.chmouel.liseur.data.calibre.CredentialCipher
 import com.chmouel.liseur.data.db.Book
 import com.chmouel.liseur.data.db.LiseurDatabase
+import com.chmouel.liseur.data.db.ReadingProgress
 import com.chmouel.liseur.data.db.RemoteServer
 import com.chmouel.liseur.data.db.SessionTransmission
+import com.chmouel.liseur.data.db.SyncPeerState
 import com.chmouel.liseur.data.db.recordLocal
 import com.chmouel.liseur.data.remote.ServerKind
 import com.chmouel.liseur.data.remote.RemoteHttp
@@ -30,6 +32,7 @@ import com.chmouel.liseur.sync.PositionSyncCoordinator
 import com.chmouel.liseur.sync.SyncScope
 import java.io.File
 import java.net.InetAddress
+import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.runBlocking
@@ -88,6 +91,138 @@ class LiseurSyncPositionSyncTest {
         db.close()
         file.delete()
         CredentialCipher.keyForTesting = null
+    }
+
+    @Test
+    fun `Spotify refresh imports a catalog book position through the regular changes feed`() = runTest {
+        connect()
+        db.bookDao().upsert(local().copy(remoteUuid = "catalog-1"))
+        alias(sourceSent = true)
+        server.enqueue(json("""{"reading":0.75,"updated":true}"""))
+        server.enqueue(json("""{"ops":[${op(seq = 9, progression = 0.75)}],"high_water":9}"""))
+
+        val sync = sync()
+        sync.refreshSpotifyOnOpen(LOCAL)
+        assertNull(db.readingProgressDao().get(LOCAL))
+        assertEquals(SyncOutcome.Success, sync.syncBook(LOCAL))
+
+        val sent = requests()
+        assertEquals("/v1/books/catalog-1/spotify", sent.first().target)
+        assertEquals("refresh", JSONObject(sent.first().body!!.utf8()).getString("action"))
+        assertTrue(sent[1].target.startsWith("/v1/changes"))
+        assertEquals(0.75, db.readingProgressDao().get(LOCAL)!!.totalProgression!!, 0.0)
+    }
+
+    @Test
+    fun `Spotify refresh uses the browse server credentials and catalog id`() = runTest {
+        connect()
+        db.remoteServerDao().upsert(
+            db.remoteServerDao().get()!!.copy(
+                id = 2L,
+                liseurTokenCipher = CredentialCipher.encrypt("browse-secret"),
+            ),
+        )
+        db.bookDao().upsert(local().copy(remoteUuid = "browse-1", browseServerId = 2L))
+        server.enqueue(json("""{"reading":0.4,"updated":false}"""))
+        resolved("browse-work")
+        server.enqueue(json("""{"ops":[],"status":[],"furthest":[]}"""))
+
+        sync().refreshSpotifyOnOpen(LOCAL)
+
+        val request = requests().first()
+        assertEquals("/v1/books/browse-1/spotify", request.target)
+        assertEquals("Bearer browse-secret", request.headers["Authorization"])
+    }
+
+    @Test
+    fun `Spotify refresh on a saved browse account pulls its position without moving either cursor`() = runTest {
+        connect(cursor = 5, deviceId = "main-device", stableAccountId = "main-account")
+        val browse = MockWebServer()
+        browse.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            val browseUrl = browse.url("/").toString().removeSuffix("/")
+            val browseAccount = db.remoteServerDao().get()!!.copy(
+                id = 2L,
+                baseUrl = browseUrl,
+                catalogUrl = browseUrl,
+                accountId = "browse-device",
+                liseurAccountId = "browse-account",
+                liseurTokenCipher = CredentialCipher.encrypt("browse-secret"),
+                syncCursorSeq = 12L,
+            )
+            db.remoteServerDao().upsert(browseAccount)
+            db.bookDao().upsert(local().copy(remoteUuid = "browse-1", browseServerId = browseAccount.id))
+            browse.enqueue(json("""{"reading":0.75,"updated":true}"""))
+            browse.enqueue(json("""{"work_id":"browse-work","confidence":"high","created":false}"""))
+            browse.enqueue(json("""{"ops":[{"op_id":"browse-op-9","work_id":"browse-work","seq":9,"progression":0.75,"client_ts":"${SyncOps.formatTime(NOW)}","device_id":"browse-other"}],"status":[],"furthest":[],"furthest_floor":0}"""))
+
+            sync().refreshSpotifyOnOpen(LOCAL)
+
+            assertEquals(0.75, db.readingProgressDao().get(LOCAL)!!.totalProgression!!, 0.0)
+            assertEquals(5L, db.remoteServerDao().get()!!.syncCursorSeq)
+            assertEquals(12L, db.remoteServerDao().get(browseAccount.id)!!.syncCursorSeq)
+            assertNotNull(db.workIdentityDao().alias(LOCAL, browseAccount.accountKey))
+            assertNull(db.syncPeerStateDao().get(LOCAL, db.remoteServerDao().get()!!.accountKey))
+
+            val sent = List(3) { browse.takeRequest() }
+            assertEquals("/v1/books/browse-1/spotify", sent[0].target)
+            assertEquals("/v1/books/browse-1/resolve", sent[1].target)
+            assertTrue(sent[2].target.startsWith("/v1/works/browse-work/positions?limit="))
+            assertTrue(sent.all { it.headers["Authorization"] == "Bearer browse-secret" })
+            assertTrue(requests().isEmpty())
+        } finally {
+            browse.close()
+        }
+    }
+
+    @Test
+    fun `Spotify browse catalog resolution is bounded by the opening budget`() = runTest {
+        connect()
+        val browse = MockWebServer()
+        browse.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            val browseUrl = browse.url("/").toString().removeSuffix("/")
+            val browseAccount = db.remoteServerDao().get()!!.copy(
+                id = 2L,
+                baseUrl = browseUrl,
+                catalogUrl = browseUrl,
+                accountId = "browse-device",
+                liseurAccountId = "browse-account",
+                liseurTokenCipher = CredentialCipher.encrypt("browse-secret"),
+            )
+            db.remoteServerDao().upsert(browseAccount)
+            db.bookDao().upsert(local().copy(remoteUuid = "browse-1", browseServerId = browseAccount.id))
+            browse.enqueue(json("""{"reading":0.75,"updated":true}"""))
+            browse.enqueue(
+                MockResponse.Builder()
+                    .headersDelay(5, TimeUnit.SECONDS)
+                    .body("{}")
+                    .build(),
+            )
+
+            val startedAt = System.nanoTime()
+            sync().refreshSpotifyOnOpen(LOCAL)
+            val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+
+            assertTrue("browse refresh took ${elapsedMillis}ms", elapsedMillis < 4_000L)
+            assertEquals("/v1/books/browse-1/spotify", browse.takeRequest().target)
+            assertEquals("/v1/books/browse-1/resolve", browse.takeRequest().target)
+            assertNull(db.readingProgressDao().get(LOCAL))
+        } finally {
+            browse.close()
+        }
+    }
+
+    @Test
+    fun `Spotify refresh leaves an unsent local reading position alone`() = runTest {
+        connect()
+        db.bookDao().upsert(local().copy(remoteUuid = "catalog-1"))
+        db.readingProgressDao().recordLocal(LOCAL, LOCATOR, 0.4, null, "reading", NOW)
+
+        sync().refreshSpotifyOnOpen(LOCAL)
+
+        assertTrue(requests().isEmpty())
+        assertEquals(0.4, db.readingProgressDao().get(LOCAL)!!.totalProgression!!, 0.0)
     }
 
     @Test
@@ -1473,12 +1608,10 @@ class LiseurSyncPositionSyncTest {
     }
 
     @Test
-    fun `an unreadable record does not replace a position already pending`() = runTest {
+    fun `an unreadable record does not replace the previous valid position`() = runTest {
         connect()
         db.bookDao().upsert(local())
         alias()
-        // Agreed at a third of the way, then read on here, so what the
-        // server sends is held as a disagreement rather than adopted.
         db.syncPeerStateDao().settle(LOCAL, peer(), 0, 0.3, "reading", NOW)
         db.readingProgressDao().recordLocal(LOCAL, LOCATOR, 0.5, null, "reading", NOW)
         server.enqueue(
@@ -1491,8 +1624,8 @@ class LiseurSyncPositionSyncTest {
         sync().syncAll(null)
 
         assertEquals(5L, db.remoteServerDao().get()?.syncCursorSeq)
-        assertEquals(1, db.syncPeerStateDao().countPending(peer()))
-        assertEquals(0.5, db.readingProgressDao().get(LOCAL)?.totalProgression!!, 0.0001)
+        assertEquals(0, db.syncPeerStateDao().countPending(peer()))
+        assertEquals(0.8, db.readingProgressDao().get(LOCAL)?.totalProgression!!, 0.0001)
     }
 
     @Test
@@ -1634,7 +1767,7 @@ class LiseurSyncPositionSyncTest {
     }
 
     @Test
-    fun `both sides having moved is a question, not a decision`() = runTest {
+    fun `both sides moving automatically adopts the further remote position`() = runTest {
         connect()
         db.bookDao().upsert(local())
         alias()
@@ -1645,10 +1778,30 @@ class LiseurSyncPositionSyncTest {
 
         sync().syncAll(null)
 
-        // Neither side won, and the disagreement is on disk so that a
-        // restart does not make it look settled.
-        assertEquals(0.5, db.readingProgressDao().get(LOCAL)?.totalProgression!!, 0.0001)
-        assertEquals(1, db.syncPeerStateDao().countPending(peer()))
+        assertEquals(0.8, db.readingProgressDao().get(LOCAL)?.totalProgression!!, 0.0001)
+        assertEquals(0, db.syncPeerStateDao().countPending(peer()))
+        assertNull(sync().preservedConflict(LOCAL))
+    }
+
+    @Test
+    fun `both sides moving automatically sends the further local position`() = runTest {
+        connect()
+        db.bookDao().upsert(local())
+        alias()
+        db.syncPeerStateDao().settle(LOCAL, peer(), 0, 0.3, "Reading", NOW)
+        db.readingProgressDao().recordLocal(LOCAL, LOCATOR, 0.8, null, "Reading", NOW)
+        server.enqueue(json("""{"ops":[${op(seq = 4, progression = 0.5)}],"high_water":4}"""))
+        accepted()
+
+        assertEquals(SyncOutcome.Success, sync().syncAll(null))
+
+        assertEquals(0.8, db.readingProgressDao().get(LOCAL)!!.totalProgression!!, 0.0)
+        assertEquals(0, db.syncPeerStateDao().countPending(peer()))
+        assertNull(sync().preservedConflict(LOCAL))
+        val sent = JSONObject(requests().single { it.target.startsWith("/v1/ops") }.body!!.utf8())
+            .getJSONArray("ops").getJSONObject(0)
+        assertEquals(0.8, sent.getDouble("progression"), 0.0)
+        assertEquals(1L, db.syncPeerStateDao().get(LOCAL, peer())!!.ackedRevision)
     }
 
     @Test
@@ -1867,28 +2020,27 @@ class LiseurSyncPositionSyncTest {
     }
 
     @Test
-    fun `pending locator survives process death and stays paired with its progression`() = runTest {
+    fun `a preserved conflict automatically adopts the further exact position after restart`() = runTest {
         connect()
         db.bookDao().upsert(local())
         alias(editionSha = "sha-a")
         db.syncPeerStateDao().settle(LOCAL, peer(), 0, 0.2, "reading", NOW)
         db.readingProgressDao().recordLocal(LOCAL, LOCATOR, 0.3, null, "reading", NOW)
         val exact = exactLocator("remembered word")
-        server.enqueue(
-            json(
-                """{"ops":[${
-                    op(8, 0.8, locatorJson = exact, editionSha = "sha-a")
-                }],"high_water":8}""",
-            ),
+        db.syncPeerStateDao().persistPending(
+            bookUrl = LOCAL,
+            peerId = peer(),
+            progression = 0.8,
+            status = "Reading",
+            remoteUpdatedAt = NOW,
+            locatorJson = exact,
+            editionSha = "sha-a",
+            seq = 8,
         )
+        server.enqueue(json("""{"ops":[]}"""))
 
         sync().syncAll(null)
-        val pending = requireNotNull(db.syncPeerStateDao().get(LOCAL, peer()))
-        assertEquals(exact, pending.pendingLocatorJson)
-        assertEquals("sha-a", pending.pendingEditionSha)
-
-        // A new repository instance has no in-memory state and makes no request.
-        assertEquals(ResolveOutcome.Done, sync().takeRemotePosition(LOCAL, 1))
+        assertNull(sync().preservedConflict(LOCAL))
         assertEquals(exact, db.readingProgressDao().get(LOCAL)?.locatorJson)
         val settled = requireNotNull(db.syncPeerStateDao().get(LOCAL, peer()))
         assertNull(settled.pendingLocatorJson)
@@ -3224,6 +3376,26 @@ class LiseurSyncPositionSyncTest {
     }
 
     @Test
+    fun `position candidates keep pending remote acts and local work with no matching peer`() = runTest {
+        val progress = db.readingProgressDao()
+        val peers = db.syncPeerStateDao()
+        fun reading(url: String) = ReadingProgress(bookUrl = url, locatorJson = "{}", totalProgression = null, updatedAt = NOW)
+        progress.upsert(reading("clean").copy(localRevision = 1))
+        peers.upsert(SyncPeerState(bookUrl = "clean", peerId = peer(), ackedRevision = 1))
+        progress.upsert(reading("dirty").copy(localRevision = 1))
+        peers.upsert(SyncPeerState(bookUrl = "dirty", peerId = "other", ackedRevision = 1))
+        progress.upsert(reading("retired").copy(statusRevision = 1, statusRetiredRevision = 1))
+        progress.upsert(reading("status").copy(statusRevision = 1))
+        progress.upsert(reading("peak").copy(totalProgression = 0.1, peakProgression = 0.4, peakRevision = 1, peakAt = NOW))
+        peers.upsert(SyncPeerState(bookUrl = "remote-position", peerId = peer(), hasPending = true))
+        peers.upsert(SyncPeerState(bookUrl = "remote-status", peerId = peer(), hasPendingStatus = true))
+        peers.upsert(SyncPeerState(bookUrl = "other-remote", peerId = "other", hasPending = true))
+
+        assertEquals(setOf("dirty", "status", "peak", "remote-position", "remote-status"),
+            progress.positionSyncCandidates(peer()).toSet())
+    }
+
+    @Test
     fun `live position cursor compaction recovers through heads only`() = runTest {
         connect(cursor = 1)
         db.bookDao().upsert(local())
@@ -4179,6 +4351,7 @@ class LiseurSyncPositionSyncTest {
                 annotationDao = database.annotationDao(),
                 syncDao = database.annotationSyncDao(),
                 identityDao = database.workIdentityDao(),
+                openableUrls = database.bookDao()::openableUrls,
                 now = { NOW },
             ) else null,
             now = { NOW },
@@ -4731,6 +4904,7 @@ class LiseurSyncPositionSyncTest {
         confirmed: Boolean = true,
         peerId: String = peer(deviceId),
         database: LiseurDatabase = db,
+        sourceSent: Boolean = false,
     ) =
         database.workIdentityDao().upsert(
             com.chmouel.liseur.data.db.WorkAlias(
@@ -4740,6 +4914,7 @@ class LiseurSyncPositionSyncTest {
                 confidence = confidence,
                 confirmed = confirmed,
                 seeded = seeded,
+                sourceSent = sourceSent,
                 editionSha = editionSha,
                 resolvedAt = NOW,
             ),

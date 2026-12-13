@@ -38,16 +38,8 @@ val releaseKeystoreFile =
         null
     }
 
-val reportingToken = providers.environmentVariable("LISEUR_POSTHOG_PROJECT_TOKEN").orElse("").get()
-val reportingTestToken = providers.environmentVariable("LISEUR_POSTHOG_TEST_TOKEN").orElse("").get()
-for (token in listOf(reportingToken, reportingTestToken)) {
-    require(token.isEmpty() || token.matches(Regex("phc_[A-Za-z0-9]+"))) {
-        "Reporting requires a public phc_ project token, never an administrative token"
-    }
-}
 val officialPlayRelease = providers.gradleProperty("officialPlayRelease").orNull == "true"
 if (officialPlayRelease) {
-    require(reportingToken.isNotEmpty()) { "Official Play releases require LISEUR_POSTHOG_PROJECT_TOKEN" }
     require(providers.environmentVariable("LISEUR_REPORTING_CONSENT_REVIEWED").orNull == "true") {
         "Resolve applicable reporting consent requirements before publishing"
     }
@@ -55,14 +47,16 @@ if (officialPlayRelease) {
 
 android {
     namespace = "com.chmouel.liseur"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.chmouel.liseur"
         minSdk = 26
         targetSdk = 37
-        versionCode = 113
-        versionName = "0.36.0"
+        versionCode = 123
+        versionName = "0.38.0"
     }
 
     signingConfigs {
@@ -92,6 +86,7 @@ android {
             }
         }
         debug {
+            buildConfigField("String", "REPORTING_PROJECT_TOKEN", "\"\"")
             isMinifyEnabled = false
         }
         // A build that installs *beside* the real app rather than over
@@ -138,12 +133,7 @@ android {
         res.srcDir("src/dev/res")
     }
 
-    // Two builds of the same app. `foss` is what F-Droid rebuilds and what
-    // the GitHub release carries; `play` adds features that call a
-    // non-free network service (Gemini's read-aloud voices) and ships only
-    // on Google Play. Everything for those features lives in src/play, so
-    // the foss APK has neither the code nor the endpoint, and F-Droid has
-    // nothing to flag.
+    // F-Droid rebuilds the same foss APK published on GitHub.
     flavorDimensions += "distribution"
     productFlavors {
         create("foss") {
@@ -152,8 +142,7 @@ android {
         create("play") {
             dimension = "distribution"
             isDefault = true
-            buildConfigField("String", "REPORTING_PROJECT_TOKEN", "\"$reportingToken\"")
-            buildConfigField("String", "REPORTING_TEST_TOKEN", "\"$reportingTestToken\"")
+            buildConfigField("String", "REPORTING_PROJECT_TOKEN", "\"phc_v8EgdBLkck5o8LiYNunzHSJkkMvLijLwdS5yDjJNeqt3\"")
             proguardFiles("proguard-rules-play.pro")
         }
     }
@@ -258,6 +247,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.navigation3.ui)
+    implementation(libs.androidx.navigationevent.compose)
     implementation(libs.compose.material3.adaptive.navigation3)
     implementation(libs.androidx.window)
     implementation(libs.androidx.fragment.compose)

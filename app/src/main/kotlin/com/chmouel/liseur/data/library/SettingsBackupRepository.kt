@@ -9,6 +9,7 @@ import com.chmouel.liseur.data.settings.AppSettingsRepository
 import com.chmouel.liseur.data.settings.APP_BACKUP_TYPES
 import com.chmouel.liseur.data.settings.AutoScrollPreference
 import com.chmouel.liseur.data.settings.BackupValueType
+import com.chmouel.liseur.data.settings.BrightnessOverride
 import com.chmouel.liseur.data.settings.ImportResult as FontImportResult
 import com.chmouel.liseur.data.settings.READER_BACKUP_TYPES
 import com.chmouel.liseur.data.settings.ReaderPreferencesRepository
@@ -293,7 +294,6 @@ class SettingsBackupRepository internal constructor(
                 }
             }
         } catch (e: CancellationException) {
-            // Cancelled before the copy began, the picker's new document is still empty.
             if (!started) discardExport(target)
             throw e
         }
@@ -583,6 +583,7 @@ class SettingsBackupRepository internal constructor(
         target: Uri,
         onProgress: (SettingsBackupProgress) -> Unit,
     ): SettingsBackupExportResult {
+        val discardOnFailure = context.contentResolver.isEmptyDocument(target)
         var completed = false
         try {
             val booksJsonText = readBooksJsonFromPreparedZip(prepared.file)
@@ -667,7 +668,7 @@ class SettingsBackupRepository internal constructor(
             Log.w(TAG, "Settings export failed", e)
             return SettingsBackupExportResult.Failed(SettingsBackupFailure.FILE_ACCESS)
         } finally {
-            if (!completed) discardExport(target)
+            if (!completed && discardOnFailure) deleteIncompleteExport(target)
         }
     }
 
@@ -685,12 +686,13 @@ class SettingsBackupRepository internal constructor(
         }
     }
 
-    /** Removes a newly created ZIP document when its export was abandoned. */
     suspend fun discardExport(target: Uri) = withContext(NonCancellable + Dispatchers.IO) {
+        if (context.contentResolver.isEmptyDocument(target)) deleteIncompleteExport(target)
+    }
+
+    private suspend fun deleteIncompleteExport(target: Uri) = withContext(NonCancellable + Dispatchers.IO) {
         runCatching {
-            if (target.scheme == "content") {
-                DocumentsContract.deleteDocument(context.contentResolver, target)
-            }
+            DocumentsContract.deleteDocument(context.contentResolver, target)
         }.onFailure { Log.w(TAG, "Could not remove incomplete backup", it) }
         Unit
     }
@@ -1643,7 +1645,8 @@ class SettingsBackupRepository internal constructor(
         }
         validateIds(reader, mapOf(
             "font" to com.chmouel.liseur.data.settings.ReaderFont.entries.map { it.id }.toSet(),
-            "theme" to com.chmouel.liseur.data.settings.ReaderThemeChoice.entries.map { it.id }.toSet(),
+            "light_theme" to com.chmouel.liseur.data.settings.ReaderTheme.Preset.lightPresets.map { it.id }.toSet(),
+            "dark_theme" to com.chmouel.liseur.data.settings.ReaderTheme.Preset.darkPresets.map { it.id }.toSet(),
             "page_turn_style" to com.chmouel.liseur.data.settings.PageTurnStyle.entries.map { it.id }.toSet(),
             "footer_mode" to com.chmouel.liseur.data.settings.FooterMode.entries.map { it.id }.toSet(),
             "footer_left" to com.chmouel.liseur.data.settings.FooterField.entries.map { it.id }.toSet(),
@@ -1652,6 +1655,31 @@ class SettingsBackupRepository internal constructor(
             "text_align" to com.chmouel.liseur.data.settings.ReaderTextAlign.entries.map { it.id }.toSet(),
             "font_weight" to com.chmouel.liseur.data.settings.ReaderFontWeight.entries.map { it.id }.toSet(),
         ))
+        if (reader.has("theme")) {
+            val theme = reader.getString("theme")
+            if (com.chmouel.liseur.data.settings.ReaderThemeChoice.fromId(theme).id != theme) {
+                throw IllegalArgumentException("Unsupported setting value: theme")
+            }
+        }
+        if (
+            reader.has("custom_theme") &&
+            com.chmouel.liseur.data.settings.ReaderTheme.Custom.parsePair(reader.getString("custom_theme")) == null
+        ) {
+            throw IllegalArgumentException("Unsupported setting value: custom_theme")
+        }
+        if (reader.has("custom_accent")) {
+            val rawAccent = reader.getString("custom_accent")
+            val parsed = com.chmouel.liseur.data.settings.parseHexColor(rawAccent)
+            val canonical = parsed?.let { com.chmouel.liseur.data.settings.formatHex(it).removePrefix("#") }
+            if (canonical == null || canonical != rawAccent) {
+                throw IllegalArgumentException("Unsupported setting value: custom_accent")
+            }
+        }
+        for (key in listOf("dark_brightness", "night_brightness")) {
+            if (reader.has(key) && !BrightnessOverride.isValidStoredBrightness(reader.getString(key))) {
+                throw IllegalArgumentException("Unsupported setting value: $key")
+            }
+        }
         validateReaderNumbers(reader)
     }
 
@@ -1710,6 +1738,14 @@ class SettingsBackupRepository internal constructor(
                 throw IllegalArgumentException("Invalid auto-scroll speed")
             }
         }
+        for (key in listOf("night_start_minutes", "night_end_minutes")) {
+            if (reader.has(key)) {
+                val minutes = reader.getDouble(key)
+                if (minutes !in 0.0..1439.0 || abs(minutes - minutes.roundToInt()) > NUMBER_EPSILON) {
+                    throw IllegalArgumentException("Invalid $key")
+                }
+            }
+        }
     }
 
     private fun validateRange(json: JSONObject, key: String, range: TypographyRange) {
@@ -1725,7 +1761,9 @@ class SettingsBackupRepository internal constructor(
         allowed.forEach { (key, values) ->
             val value = json.optString(key)
             val validImportedFont = key == "font" && UserFont.digestOf(value) != null
-            if (json.has(key) && value !in values && !validImportedFont) {
+            val validCustomTheme =
+                key == "theme" && com.chmouel.liseur.data.settings.ReaderTheme.Custom.fromId(value) != null
+            if (json.has(key) && value !in values && !validImportedFont && !validCustomTheme) {
                 throw IllegalArgumentException("Unsupported setting value: $key")
             }
         }

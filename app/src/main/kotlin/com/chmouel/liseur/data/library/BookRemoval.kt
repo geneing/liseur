@@ -50,6 +50,7 @@ class BookRemoval(
     private val glossaryDao: com.chmouel.liseur.data.db.GlossaryDao? = null,
     private val metadataDao: com.chmouel.liseur.data.db.BookMetadataDao? = null,
     private val evaluationDao: com.chmouel.liseur.data.db.BookEvaluationDao? = null,
+    private val metadataOverrideDao: com.chmouel.liseur.data.db.BookMetadataOverrideDao? = null,
     /** Told inside the transaction of books going, or whose file now holds another book. */
     private val onBooksForgetting: suspend (List<String>) -> Unit = {},
     /** Told the same books again once the outermost transaction committed or rolled back. */
@@ -195,6 +196,7 @@ class BookRemoval(
 
     private suspend fun forgetFile(bookUrl: String) {
         identityDao.forgetFingerprints(listOf(bookUrl))
+        identityDao.forgetBookAnnotationReconciliation(bookUrl)
         metadataDao?.delete(bookUrl, MetadataSource.FILE.key)
         bookDao.setFileMetadataChecked(bookUrl, false)
     }
@@ -365,6 +367,92 @@ class BookRemoval(
         }
         if (removedSessions) onReadingHistoryRemoved()
         return clear
+    }
+
+    /**
+     * Drops a single duplicate remote catalog stub when SHA-256 adoption is
+     * about to link [remoteUuid] onto an unlinked local copy of the same file.
+     *
+     * Unlike [dropUntouchedCatalogDuplicates], this permits server-originated
+     * personal series claims, strictly synced-only reading progress (zero local
+     * revisions, overrides, or pending state), clean current-peer sync state,
+     * and automatic current-peer work aliases — all of which arrive from the
+     * server on an untouched duplicate stub without any reader action.
+     *
+     * Callers must run this inside [together] alongside the local-row adoption
+     * so that a failed adoption rolls back both the deletion and tracker
+     * callbacks atomically.
+     */
+    suspend fun dropCatalogStubForShaAdoption(
+        stubUrl: String,
+        remoteUuid: String,
+        currentPeerId: String?,
+    ): Boolean {
+        var dropped = false
+        var removedSessions = false
+        transaction {
+            val row = bookDao.getByUrl(stubUrl) ?: return@transaction
+            val localSeriesClean = (!row.seriesOverridden && !row.indexOverridden) ||
+                row.personalSeriesUpdatedAt != null
+            val rowEligible = row.url == stubUrl &&
+                row.remoteUuid == remoteUuid &&
+                row.browseServerId == null &&
+                row.localUri == null &&
+                row.downloadState == DownloadState.REMOTE &&
+                row.lastOpenedAt == null &&
+                row.finishedAt == null &&
+                row.archivedAt == null &&
+                row.hiddenAt == null &&
+                !row.titleOverridden &&
+                !row.authorOverridden &&
+                !row.descriptionOverridden &&
+                !row.coverOverridden &&
+                !row.seriesClaimPending &&
+                !row.seriesClaimReset &&
+                localSeriesClean
+            if (!rowEligible) return@transaction
+
+            val progress = progressDao.get(stubUrl)
+            val peerState = currentPeerId?.let { peerStateDao.get(stubUrl, it) }
+            val importedPeerPositionClean = progress != null &&
+                peerState != null &&
+                !peerState.isDirty(progress.localRevision) &&
+                progress.localRevision == progress.positionRevision &&
+                peerState.agreedProgression != null &&
+                !peerState.hasPending &&
+                !peerState.hasPendingStatus &&
+                peerState.statusSentOp == null
+            val progressClean = progress == null || (
+                progress.statusRevision == 0L &&
+                    progress.finishedOverride == 0 &&
+                    progress.unreadResetRevision == null &&
+                    progress.pendingProgression == null &&
+                    progress.pendingStatus == null &&
+                    progress.statusRetiredRevision == 0L &&
+                    ((progress.localRevision == 0L && progress.positionRevision == 0L) || importedPeerPositionClean)
+                )
+            if (!progressClean) return@transaction
+
+            val metadataOverridesClean = metadataOverrideDao == null || (
+                metadataOverrideDao.owedRevisionCountForBook(stubUrl, currentPeerId) == 0 &&
+                    metadataOverrideDao.outstandingSyncCountForBook(stubUrl, currentPeerId) == 0
+                )
+            val dependentsClean = metadataOverridesClean &&
+                (evaluationDao?.countForBook(stubUrl) ?: 0) == 0 &&
+                annotationDao.count(stubUrl) == 0 &&
+                annotationSyncDao.countForBook(stubUrl) == 0 &&
+                sessionDao.countForBook(stubUrl) == 0 &&
+                peerStateDao.nonCleanPeerStateCountForBook(stubUrl, currentPeerId) == 0 &&
+                identityDao.userOrForeignNamingCountForBook(stubUrl, currentPeerId) == 0 &&
+                !trackerKeeps(stubUrl)
+            if (!dependentsClean) return@transaction
+
+            if (progress != null) progressDao.forget(stubUrl)
+            removedSessions = forget(listOf(stubUrl))
+            dropped = true
+        }
+        if (removedSessions) onReadingHistoryRemoved()
+        return dropped
     }
 
     /**

@@ -65,7 +65,7 @@ import org.robolectric.annotation.Config
 /**
  * Deterministic two-device end-to-end tests for Phase 3 Google Drive sync:
  * - Whole-library catalog sync + opt-in EPUB upload + on-demand SHA-256-verified download
- * - Reading position, backward reading moves, concurrent conflict preservation, edition-gated locators
+ * - Reading position, backward reading moves, automatic furthest-position resolution, edition-gated locators
  * - Furthest position peaks and resets (`deleteUpToForOrigin`)
  * - Concurrent first-connection duplicate `Liseur/` folder resolution
  * - `batchId` idempotent retry after simulated crash & expired `pageToken` rescan
@@ -326,7 +326,7 @@ class DrivePhase3EndToEndTest {
         assertEquals(0.18, progressA2.totalProgression!!, 0.0001)
         assertTrue(progressA2.locatorJson.contains("p#p2"))
 
-        // Concurrent offline reading: A reads to 60%, B reads to 55% -> preserved conflict!
+        // Concurrent offline reading converges on the furthest position
         deviceA.liseurDb.readingProgressDao().recordLocal(
             bookUrl = book1.url, locatorJson = """{"href":"ch06.xhtml","locations":{"totalProgression":0.6}}""",
             progression = 0.60, readingSecondsPerPosition = null, readingPaceSamples = null,
@@ -339,14 +339,7 @@ class DrivePhase3EndToEndTest {
         )
         assertEquals(SyncOutcome.Success, deviceA.positionSync.syncBook(book1.url))
         assertEquals(SyncOutcome.Success, deviceB.positionSync.syncBook(stub1After.url))
-        val conflict = deviceB.positionSync.preservedConflict(stub1After.url)
-        assertNotNull(conflict)
-        assertEquals(0.55, conflict!!.local!!, 0.001)
-        assertEquals(0.60, conflict.remote!!, 0.001)
-        assertEquals(
-            ResolveOutcome.Done,
-            deviceB.positionSync.takeRemotePosition(stub1After.url, conflict.localRevision!!, expectedAccountKey = conflict.accountKey),
-        )
+        assertNull(deviceB.positionSync.preservedConflict(stub1After.url))
         assertEquals(0.60, deviceB.liseurDb.readingProgressDao().get(stub1After.url)!!.totalProgression!!, 0.001)
     }
 
@@ -928,8 +921,8 @@ class DrivePhase3EndToEndTest {
 
         deviceB.positionSync.seedUnseededAliases(PERM_ID, "dev-b")
 
-        assertEquals(0.20, deviceB.liseurDb.readingProgressDao().get(bookB.url)!!.totalProgression!!, 0.0001)
-        assertEquals(0.65, deviceB.positionSync.preservedConflict(bookB.url)!!.remote!!, 0.0001)
+        assertEquals(0.65, deviceB.liseurDb.readingProgressDao().get(bookB.url)!!.totalProgression!!, 0.0001)
+        assertNull(deviceB.positionSync.preservedConflict(bookB.url))
         assertTrue(deviceB.liseurDb.workIdentityDao().alias(bookB.url, DriveLibrarySync.accountPeerId(PERM_ID))!!.seeded)
     }
 
@@ -1021,7 +1014,7 @@ class DrivePhase3EndToEndTest {
     }
 
     @Test
-    fun `acknowledging our upload does not hide a concurrent remote position`() = runTest {
+    fun `acknowledging our upload keeps the further local position`() = runTest {
         deviceA.connect()
         deviceB.connect()
         val bookA = peakBook("concurrent-a", "9780547928227")
@@ -1044,10 +1037,8 @@ class DrivePhase3EndToEndTest {
         val remotePosition = remote.records.single { it.d == DriveWireCodec.DOMAIN_POSITION }
         deviceB.positionSync.applyRemotePosition(PERM_ID, deviceB.deviceId, remotePosition, deviceA.deviceId, 10L)
 
-        val conflict = deviceB.positionSync.preservedConflict(bookB.url)
-        assertNotNull(conflict)
-        assertEquals(0.7, conflict!!.local!!, 0.0001)
-        assertEquals(0.6, conflict.remote!!, 0.0001)
+        assertNull(deviceB.positionSync.preservedConflict(bookB.url))
+        assertEquals(0.7, deviceB.liseurDb.readingProgressDao().get(bookB.url)!!.totalProgression!!, 0.0001)
     }
 
     @Test
@@ -1067,6 +1058,57 @@ class DrivePhase3EndToEndTest {
         assertEquals("$account/dev-c", conflict.accountKey)
         val preview = deviceB.positionSync.previewKnownBook(book.url) as com.chmouel.liseur.data.remote.PreviewOutcome.Ready
         assertEquals(conflict.remote, preview.preview.remote)
+    }
+
+    @Test
+    fun `agreement after both uploads is published without another reading move`() = runTest {
+        verifyIndependentAgreement(mergeWork = false)
+    }
+
+    @Test
+    fun `a handoff under the merged ISBN recognizes the original SHA publication`() = runTest {
+        verifyIndependentAgreement(mergeWork = true)
+    }
+
+    private suspend fun verifyIndependentAgreement(mergeWork: Boolean) {
+        val sha = "a".repeat(64)
+        val a = peakBook("identity-a")
+        val b = peakBook("identity-b")
+        deviceA.connect()
+        deviceB.connect()
+        deviceA.addBook(a, sha)
+        deviceB.addBook(b, sha)
+        deviceA.workIdentity.resolveBook(PERM_ID, a)
+        deviceB.workIdentity.resolveBook(PERM_ID, b)
+
+        suspend fun publish(device: DeviceHarness): DriveWireRecord {
+            val sync = device.positionSync
+            val batch = sync.collectDirtyRecords(PERM_ID, device.deviceId) { device.changeEngine.nextHlc(PERM_ID) }
+            sync.acknowledgePublished(PERM_ID, batch.records, batch.positionAcks, batch.peakAcks)
+            return batch.records.single { it.d == DriveWireCodec.DOMAIN_POSITION }
+        }
+
+        val start = System.currentTimeMillis()
+        deviceA.read(a.url, 0.3, start)
+        deviceB.positionSync.applyRemotePosition(PERM_ID, "dev-b", publish(deviceA), "dev-a", 1)
+        deviceA.positionSync.applyRemotePosition(PERM_ID, "dev-a", publish(deviceB), "dev-b", 1)
+        deviceA.read(a.url, 0.7, start + 2_000)
+        deviceB.read(b.url, 0.7, start + 2_000)
+        val a70 = publish(deviceA)
+        publish(deviceB)
+        deviceB.positionSync.applyRemotePosition(PERM_ID, "dev-b", a70, "dev-a", 2)
+        if (mergeWork) {
+            for ((device, book) in listOf(deviceA to a, deviceB to b)) {
+                device.workIdentity.confirmMerge(PERM_ID, book.url, "sha:$sha", "isbn:9780547928227", device.changeEngine.nextHlc(PERM_ID))
+            }
+            deviceB.read(b.url, 0.2, start + 3_000)
+        } else {
+            deviceA.read(a.url, 0.2, start + 3_000)
+        }
+        val update = publish(deviceB)
+        if (mergeWork) assertEquals("isbn:9780547928227/dev-b", update.k)
+        deviceA.positionSync.applyRemotePosition(PERM_ID, "dev-a", update, "dev-b", 3)
+        assertEquals(0.2, deviceA.liseurDb.readingProgressDao().get(a.url)!!.totalProgression!!, 0.0001)
     }
 
     @Test
@@ -1587,7 +1629,8 @@ class DrivePhase3EndToEndTest {
             )
         }
         deviceB.positionSync.seedUnseededAliases(PERM_ID, "dev-b")
-        assertEquals(0.8, peers.get(books[0].url, "$account/dev-a")!!.pendingProgression!!, 0.0001)
+        assertEquals(0.8, deviceB.liseurDb.readingProgressDao().get(books[0].url)!!.totalProgression!!, 0.0001)
+        assertFalse(peers.get(books[0].url, "$account/dev-a")!!.hasPending)
         assertEquals(0.6, peers.get(books[1].url, "$account/dev-a")!!.pendingProgression!!, 0.0001)
     }
 
@@ -1680,8 +1723,8 @@ class DrivePhase3EndToEndTest {
             if (resetFirst) {
                 receive("writer-a", 0.0, "unread", 3_000L)
                 receive("writer-c", 0.7, "automatic", 2_000L)
-                assertEquals(0.0, device.liseurDb.readingProgressDao().get(book.url)!!.totalProgression!!, 0.0001)
-                assertEquals(0.7, device.positionSync.preservedConflict(book.url)!!.remote!!, 0.0001)
+                assertEquals(0.7, device.liseurDb.readingProgressDao().get(book.url)!!.totalProgression!!, 0.0001)
+                assertNull(device.positionSync.preservedConflict(book.url))
             } else {
                 receive("writer-c", 0.7, "automatic", 2_000L)
                 receive("writer-a", 0.0, "unread", 3_000L)
@@ -1692,7 +1735,7 @@ class DrivePhase3EndToEndTest {
     }
 
     @Test
-    fun `a legacy unread reset keeps a competing position when its origin is unknown`() = runTest {
+    fun `a legacy imported unread reset adopts the further competing position`() = runTest {
         deviceB.connect()
         val book = peakBook("legacy-reset-origin", "9780547928227")
         deviceB.addBook(book, "a".repeat(64))
@@ -1725,8 +1768,8 @@ class DrivePhase3EndToEndTest {
             DriveWireCodec.encodePositionBody(move),
         )
         deviceB.positionSync.applyRemotePosition(PERM_ID, "dev-b", moveRecord, "writer-c", 1L)
-        assertEquals(0.0, deviceB.liseurDb.readingProgressDao().get(book.url)!!.totalProgression!!, 0.0001)
-        assertEquals(0.7, deviceB.positionSync.preservedConflict(book.url)!!.remote!!, 0.0001)
+        assertEquals(0.7, deviceB.liseurDb.readingProgressDao().get(book.url)!!.totalProgression!!, 0.0001)
+        assertNull(deviceB.positionSync.preservedConflict(book.url))
     }
 
     @Test
@@ -2698,7 +2741,7 @@ class DrivePhase3EndToEndTest {
     }
 
     @Test
-    fun `adopting remote status preserves unsent local backward position move`() = runTest {
+    fun `adopting remote status keeps the further competing position`() = runTest {
         deviceA.connect()
         deviceB.connect()
 
@@ -2749,15 +2792,11 @@ class DrivePhase3EndToEndTest {
         assertEquals(SyncOutcome.Success, deviceA.changeEngine.sync().outcome)
         assertEquals(SyncOutcome.Success, deviceB.changeEngine.sync().outcome)
 
-        // B MUST adopt PAUSED status WITHOUT silently overwriting its backward move to 0.18!
         val progressB = deviceB.liseurDb.readingProgressDao().get(bookB.url)!!
         assertEquals(FinishedOverride.PAUSED, progressB.override)
-        assertEquals(0.18, progressB.totalProgression!!, 0.0001)
-        assertTrue(progressB.locatorJson.contains("p#back"))
-        val conflict = deviceB.positionSync.preservedConflict(bookB.url)
-        assertNotNull(conflict)
-        assertEquals(0.18, conflict!!.local!!, 0.0001)
-        assertEquals(0.65, conflict.remote!!, 0.0001)
+        assertEquals(0.65, progressB.totalProgression!!, 0.0001)
+        assertTrue(progressB.locatorJson.contains("p#fwd"))
+        assertNull(deviceB.positionSync.preservedConflict(bookB.url))
     }
 
     @Test

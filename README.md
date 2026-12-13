@@ -34,8 +34,9 @@ An open-source ebook reader for Android. It opens local EPUBs and connects to [c
 
 - EPUBs from local folders, calibre-web, Komga, BookOrbit, liseur-sync or any OPDS catalog, with positions synced to the sentence.
 - Reading companion, vocabulary builder with spaced repetition, dictionary, translation and read aloud.
+- Focus Reading shows one sentence at a time; tap left or right to move, or turn on timed advance.
 - The Play build also syncs through Google Drive and can report reading to Hardcover.
-- No accounts no ads or trackers. (only analytics on Google play builds since Google already do this anyway on play store apps).
+- No ads or Liseur account. F-Droid and GitHub builds send no usage reports and share a crash report only when you choose to. Google Play enables reporting by default and lets you turn it off in Settings.
 
 <table>
   <tr>
@@ -95,11 +96,10 @@ On the [Google Play](https://play.google.com/store/apps/details?id=com.chmouel.l
 Google Drive or [Hardcover](https://hardcover.app/) can be used for your book server. allows you to sync your book positions your epubs catalogs 
 your reading progress, notes etc. 
 
-Liseur has no ads and no accounts. The F-Droid and GitHub builds carry no
-trackers or analytics; the Play build reports feature use under an anonymous
-install ID and crash reports, which can be turned off in Settings > Advanced.
-The [privacy policy](https://chmouel.github.io/liseur/PRIVACY) says which
-services the app contacts and what each one receives.
+Liseur has no ads and no accounts. Only the Google Play build includes
+automatic usage and JVM crash reporting. Turn it off in Settings > Advanced.
+The [privacy policy](https://chmouel.github.io/liseur/PRIVACY) explains what
+reports contain and which services the app contacts.
 
 ## Related Projects
 

@@ -6,27 +6,44 @@ title: Liseur Privacy Policy
 
 **App:** Liseur (`com.chmouel.liseur`)
 **Developer:** Chmouel Boudjnah
-**Last updated:** 22 November 2026
+**Last updated:** 12 December 2026
 
 Liseur is an open-source ebook reader with no advertising or Liseur account.
-The F-Droid build has no analytics or crash reporting. Google Play releases
-include usage and JVM crash reporting described below, and the optional
-Google ML Kit translator described under “Google on this phone”.
+F-Droid and GitHub builds include no PostHog SDK or usage reporting. They keep
+the latest sanitized JVM crash report on the device until you choose to share
+or delete it. The Google Play build includes the optional ML Kit translator
+described under “Google on this phone”.
 
-## Usage and crash reports in Google Play releases
+## Usage and crash reports
 
-Reporting is on by default for new and upgrading installations, unless you
-previously disabled it. In Settings > Advanced, turn off “Share anonymous
-usage and crash reports” to stop collection and delete unsent reports. This
-preference stays on this device and is not backed up or synced. Re-enabling
-creates a new random installation identifier and does not replay activity
-from while disabled.
+### F-Droid and GitHub
+
+After an uncaught JVM exception, Liseur saves the latest crash report in
+private storage excluded from backups. It contains the app version and build,
+Android API level, exception types, stack frames and a short hash of the
+trace to group similar crashes. It excludes exception messages, filenames,
+book content, account information and device identifiers.
+
+When you next open the library, you can review or copy the report, share it
+with an app you choose, or open an email draft to chmouel@chmouel.com.
+Sending email reveals your email address to the recipient. The selected app
+controls what happens to a shared report. Dismissing the prompt deletes the
+local copy. A new crash replaces the previous report.
+
+### Google Play
+
+Only Google Play releases include automatic reporting. It is on by default
+unless you previously opted out. Turn off “Share anonymous usage and crash
+reports” in Settings > Advanced to stop collection
+and delete unsent reports. The preference stays on this device and is not
+backed up or synced. Re-enabling creates a new random installation identifier
+and does not replay activity from while disabled.
 Previously transmitted reports are not deleted by this switch.
 
 Liseur sends explicit events for app foregrounding, opening books, read aloud,
 translation requests, Vocabulary Builder and Companion use. Each foreground
 also records which kind of server your main library is connected to —
-calibre-web, Komga, BookOrbit, liseur-sync or a custom catalog you describe
+calibre-web, Komga, BookOrbit, liseur-sync, Google Drive or a custom catalog you describe
 (OPDS, KOReader sync or both) — or that none is connected. It never includes
 the server address, library name, account or credentials. Companion events
 include opening a profile, Connections or Story, requesting a recap or story
@@ -34,8 +51,8 @@ summary, completed automatic recaps, and whether a profile lookup started,
 succeeded, was cancelled or failed in a broad category (network, service or
 invalid response).
 No request or response text or detailed error is included. Reports contain the
-feature name, app version, event time, approximate location (city and country)
-and a random installation identifier.
+feature name, build distribution (`play`), app version, event time,
+approximate location (city and country) and a random installation identifier.
 
 Reports also include the configured translation, read-aloud and Companion provider
 from a fixed list of service names, or a generic custom-server category. They
@@ -44,6 +61,16 @@ never include endpoint addresses or model names.
 Vocabulary Builder events record opening the screen, saving a newly collected
 word, successfully rating a card, and undoing a review. They do not include
 saved words, meanings, personal notes, passages or rating choices.
+
+Reading reports record when you open a book, mark it finished, and the duration
+of a foreground reading session in broad time ranges. Read-aloud playback is
+not included in those durations. Position sync reports include whether a run
+succeeded, needs another run, or failed in a broad category. They contain no
+book identifiers, reading positions, server addresses or detailed errors.
+Reports also record successful server connections, passage translation
+outcomes, page translation starting to show translated text or halting,
+whole-book translation outcomes, and read-aloud completion or broad failure
+categories. Passage translation outcomes include service tests.
 
 Uncaught JVM crash reports include exception types, stack frames, the active
 screen category (such as Library, Reader or Settings) and JVM heap usage in
@@ -511,7 +538,8 @@ Translation, and agree to the notice shown at that point.
 The passages and pages you translate with it stay on your device; it
 does not send book text, titles or reading positions anywhere. It needs
 a language model for each language, about 30 MB each, which it downloads
-from Google only after you agree, and only over Wi-Fi. You can delete
+from Google only after you agree. Downloads use Wi-Fi when available. On
+mobile data, Liseur asks you to confirm the download first. You can delete
 those models in Settings, Translation. English is built in.
 
 Google's SDK sends Google diagnostic and usage data about itself,
@@ -710,17 +738,17 @@ You can turn this off in your device's backup settings.
 
 ## Children
 
-Liseur is not directed at children. The developer collects nothing beyond
-the usage and crash reports of Google Play releases described above, which
-carry no name, contact or account. The Google Play build's optional Google
-translator sends Google the diagnostic data described above.
+Liseur is not directed at children. Only Google Play releases automatically send
+usage and crash reports, and you can turn them off. These reports carry no name,
+contact or account. The Play build’s optional Google translator sends Google
+the diagnostic data described above.
 
 ## Sharing
 
-Nothing is shared or sold. In Google Play releases, the developer receives
-only the usage and crash reports described above, through PostHog acting
-as a service provider. If you choose Google's on-phone translator, Google
-receives the diagnostic data described above under its own terms.
+Nothing is sold. If automatic reporting is enabled on Google Play, the developer receives only the
+usage and crash reports described above, through PostHog acting as a service
+provider. If you choose Google's on-phone translator, Google receives the
+diagnostic data described above under its own terms.
 
 ## Changes
 

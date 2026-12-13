@@ -18,6 +18,7 @@ object TranslateFeatureFactory {
         accountClears = container.accountTranslationClears,
         requestFullSync = container::requestFullSync,
         offersSetup = true,
+        beginPassage = { container.usageReporting.passageReporter() },
         services = listOf(
             DeviceTranslationService(context.applicationContext),
             MlKitTranslationService(context.applicationContext),

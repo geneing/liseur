@@ -486,6 +486,11 @@ class KomgaSyncRepository(
             ?.let(KomgaLocator::toReadium)
             ?.toString()
             ?.takeIf(ExactLocatorAnchor::isExactJson)
+        fun komgaAnchor(json: String?): String? = json?.let {
+            runCatching { KomgaLocator.toKomga(JSONObject(it))?.toString() }.getOrNull()
+        }
+        val localAnchor = komgaAnchor(stored?.locatorJson)
+        val agreedAnchor = komgaAnchor(stored?.takeIf { it.agreedAccount == account }?.agreedLocatorJson)
         val decision = reconcileReadingState(
             local = stored?.asReadingState(),
             remote = remote?.state,
@@ -493,8 +498,10 @@ class KomgaSyncRepository(
             localDirty = dirty,
             localUnreadOverride = stored?.override == FinishedOverride.UNREAD,
             unreadResetUndelivered = stored?.hasPendingUnreadReset() == true,
+            localAtAgreedAnchor = ExactLocatorAnchor.agreement(localAnchor, agreedAnchor),
+            remoteAtAgreedAnchor = ExactLocatorAnchor.agreement(exactRemote, agreedAnchor),
             exactPositionAgreement = ExactLocatorAnchor.agreement(
-                stored?.locatorJson,
+                localAnchor,
                 exactRemote,
             ),
         )
@@ -649,7 +656,9 @@ class KomgaSyncRepository(
                     progressDao.settleAgreed(
                         bookUrl = bookUrl,
                         inspectedRevision = stored.localRevision,
-                        progression = stored.totalProgression,
+                        locatorJson = remote?.locator?.let(KomgaLocator::toReadium)?.toString()
+                            ?: stored.agreedLocatorJson.takeIf { remote?.unchanged == true },
+                        progression = remote?.state?.progression ?: stored.totalProgression,
                         status = stored.statusOrDerived().wireName,
                         account = account,
                         now = now,
@@ -702,12 +711,6 @@ class KomgaSyncRepository(
                 BookOutcome(moved = if (adopted) SyncMove.PULLED else SyncMove.UNRESOLVED)
             }
 
-            is SyncDecision.Conflict -> {
-                // Preserve both, choose neither. The remote state is
-                // already on disk; leaving it there is the whole point.
-                Log.i(TAG, "Both sides moved for a book; leaving it to be asked about")
-                BookOutcome(moved = SyncMove.UNRESOLVED)
-            }
         }
     }
 
@@ -758,9 +761,10 @@ class KomgaSyncRepository(
             positions.push(server.baseUrl, credentials, id, locator, modifiedAt, device.current())
         }
 
+        var acceptedLocator: JSONObject? = null
         when (placed) {
             is RemoteResult.Failed -> return BookOutcome(failure = placed.reason, unreachable = placed.unreachable)
-            is RemoteResult.Ok -> when (placed.value) {
+            is RemoteResult.Ok -> when (val outcome = placed.value) {
                 // The server already holds something at least as new.
                 // Overwriting it would be wrong, so the row stays dirty
                 // and the next run pulls and reconciles instead.
@@ -775,7 +779,7 @@ class KomgaSyncRepository(
                     Log.i(TAG, "Komga would not place this position")
                     return BookOutcome(moved = SyncMove.UNRESOLVED)
                 }
-                PushOutcome.Accepted -> Unit
+                is PushOutcome.Accepted -> acceptedLocator = outcome.locator
             }
             null -> if (!finished && !unread) return BookOutcome()
         }
@@ -795,7 +799,8 @@ class KomgaSyncRepository(
             progressDao.ackPush(
                 bookUrl = bookUrl,
                 sentRevision = sent,
-                progression = state.progression,
+                locatorJson = acceptedLocator?.toString(),
+                progression = acceptedLocator?.let(KomgaLocator::totalProgression) ?: state.progression,
                 status = state.status.wireName,
                 account = server.accountKey,
                 now = System.currentTimeMillis(),

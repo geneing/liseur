@@ -59,6 +59,7 @@ import com.chmouel.liseur.data.settings.readingCssFor
 import com.chmouel.liseur.reader.footnotes.SameDocumentClicks
 import com.chmouel.liseur.reader.footnotes.sameDocumentDestination
 import com.chmouel.liseur.ui.reading.FineTypographyActions
+import com.chmouel.liseur.ui.reading.rememberCurrentMinutesOfDay
 import org.readium.r2.shared.publication.Layout
 import org.readium.r2.shared.publication.ReadingProgression as PublicationReadingProgression
 import com.chmouel.liseur.ui.UploadBookOfferDialog
@@ -100,6 +101,7 @@ class ReaderActivity : FragmentActivity() {
     private var navigator: EpubNavigatorFragment? = null
     private var pageTurner: PageTurner? = null
     private var chromeVisible = false
+    private var focusReadingActive = false
 
     /**
      * Read once and kept: the key handler runs on every press, and reading
@@ -236,7 +238,7 @@ class ReaderActivity : FragmentActivity() {
             }
         }
         lifecycleScope.launch {
-            container.readAloud.session.map { it != null }.distinctUntilChanged().collect {
+            container.readAloud.session.map { it != null && !it.silent }.distinctUntilChanged().collect {
                 readingAloud = it
                 // Paused, nothing is playing, so the keys would otherwise set the ringer.
                 volumeControlStream = if (it) AudioManager.STREAM_MUSIC else AudioManager.USE_DEFAULT_STREAM_TYPE
@@ -251,10 +253,15 @@ class ReaderActivity : FragmentActivity() {
             val settings = appSettings ?: AppSettings()
             val appIsDark = settings.themeMode.isDark()
             val eInkDevice = remember { isEInkDevice(packageManager) }
+            val nowMinutes = rememberCurrentMinutesOfDay(readerPrefs?.autoNightMode == true)
             val readingPage = if (appSettings == null) {
                 null
             } else {
-                readerPrefs?.themeChoice?.resolve(appIsDark, settings.eInkMode.resolve(eInkDevice))
+                readerPrefs?.resolveTheme(
+                    appIsDark = appIsDark,
+                    nowMinutes = nowMinutes,
+                    eInk = settings.eInkMode.resolve(eInkDevice),
+                )
             }
             SystemBarIcons(dark = readingPage?.isDarkPage ?: appIsDark)
             LaunchedEffect(readingPage?.isDarkPage) { readingPage?.let(::showPagesAs) }
@@ -265,6 +272,7 @@ class ReaderActivity : FragmentActivity() {
                     eInk = LocalEInk.current,
                     colorEInk = settings.colorEInk,
                     readingPage = readingPage,
+                    customAccent = readerPrefs?.customAccent,
                 ) {
                     // One rule for both spinners below. They are the same
                     // wait seen from either side of the preferences
@@ -676,11 +684,18 @@ class ReaderActivity : FragmentActivity() {
                                         bookSync !is ReaderViewModel.BookSync.Idle,
                                     onPageTurnerChanged = { pageTurner = it },
                                     onChromeVisibleChanged = { chromeVisible = it },
+                                    onFocusReadingActiveChanged = { focusReadingActive = it },
                                     onPrefsAction = remember {
                                         ReaderPrefsActions(
                                             setFont = viewModel::setFont,
                                             setFontSize = viewModel::setFontSize,
                                             setTheme = viewModel::setTheme,
+                                            setLightTheme = viewModel::setLightTheme,
+                                            setDarkTheme = viewModel::setDarkTheme,
+                                            setAutoNightMode = viewModel::setAutoNightMode,
+                                            setNightSchedule = viewModel::setNightSchedule,
+                                            setCustomAccent = viewModel::setCustomAccent,
+                                            setDimImagesInDark = viewModel::setDimImagesInDark,
                                             setLineHeight = viewModel::setLineHeight,
                                             setPageMargins = viewModel::setPageMargins,
                                             setTopMargin = viewModel::setTopMargin,
@@ -793,6 +808,13 @@ class ReaderActivity : FragmentActivity() {
                                                     translation,
                                                 )
                                             },
+                                            startSilent = { locator, translation ->
+                                                viewModel.startFocusReading(
+                                                    locator,
+                                                    intent(this@ReaderActivity, open.url.toString(), open.id),
+                                                    translation,
+                                                )
+                                            },
                                             awaitingCapture = viewModel::listenedPlaceAwaitingCapture,
                                             captured = viewModel::listenedPlaceCaptured,
                                             continueListening = {
@@ -815,15 +837,7 @@ class ReaderActivity : FragmentActivity() {
                                     } else {
                                         null
                                     },
-                                    wholeBook = remember(target?.id) {
-                                        val bookUrl = checkNotNull(target).id
-                                        ReaderWholeBook(
-                                            bookUrl,
-                                            container.wholeBookRecords
-                                                .map { records -> records.any { it.bookUrl == bookUrl } }
-                                                .distinctUntilChanged(),
-                                        )
-                                    },
+                                    bookUrl = target?.id,
                                     companion = companion,
                                     foldPosture = foldPosture,
                                     initialEditAnnotationId = target?.editAnnotationId,
@@ -1128,7 +1142,11 @@ class ReaderActivity : FragmentActivity() {
             val forward = volumeKeyMode.forwardFor(
                 isVolumeDown = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN,
             ) ?: return super.onKeyDown(keyCode, event)
-            turner.turn(forward)
+            if (focusReadingActive) {
+                viewModel.stepFocusReading(forward)
+            } else {
+                turner.turn(forward)
+            }
             return true
         } else if (!isWideEnoughForKeyboardPaging) {
             return super.onKeyDown(keyCode, event)
@@ -1138,22 +1156,40 @@ class ReaderActivity : FragmentActivity() {
         }
         return when (keyCode) {
             in FORWARD_KEYS -> {
-                turner.turn(forward = true)
+                if (focusReadingActive) {
+                    viewModel.stepFocusReading(forward = true)
+                } else {
+                    turner.turn(forward = true)
+                }
                 true
             }
 
             in BACK_KEYS -> {
-                turner.turn(forward = false)
+                if (focusReadingActive) {
+                    viewModel.stepFocusReading(forward = false)
+                } else {
+                    turner.turn(forward = false)
+                }
                 true
             }
 
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                turner.turn(forward = !isRtl)
+                val forward = !isRtl
+                if (focusReadingActive) {
+                    viewModel.stepFocusReading(forward)
+                } else {
+                    turner.turn(forward)
+                }
                 true
             }
 
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                turner.turn(forward = isRtl)
+                val forward = isRtl
+                if (focusReadingActive) {
+                    viewModel.stepFocusReading(forward)
+                } else {
+                    turner.turn(forward)
+                }
                 true
             }
 

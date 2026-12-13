@@ -89,8 +89,102 @@ fun syncableSettings(
         key = "reader.theme",
         read = { reader.prefs.first().themeChoice.id },
         write = { raw ->
-            writeById(raw, ReaderThemeChoice::fromId, { it.id }) { reader.setTheme(it) }
+            writeById(raw, ReaderThemeChoice::fromId, { it.id }) {
+                reader.setTheme(it, rememberCustom = false)
+            }
         },
+    ),
+    SyncableSetting(
+        key = "reader.custom_theme",
+        read = { reader.prefs.first().customTheme?.pairId ?: SETTING_UNSET },
+        write = { raw ->
+            if (raw == SETTING_UNSET) {
+                reader.setCustomTheme(null)
+                true
+            } else {
+                val custom = ReaderTheme.Custom.parsePair(raw)
+                if (custom == null || custom.pairId != raw) {
+                    false
+                } else {
+                    reader.setCustomTheme(custom)
+                    true
+                }
+            }
+        },
+        affectsOpenBook = false,
+    ),
+    SyncableSetting(
+        key = "reader.light_theme",
+        read = { reader.prefs.first().lightTheme.id },
+        write = { raw ->
+            val preset = ReaderTheme.Preset.fromId(raw)
+            if (preset == null || preset.isDarkPage || preset.id != raw) {
+                false
+            } else {
+                reader.setLightTheme(preset)
+                true
+            }
+        },
+    ),
+    SyncableSetting(
+        key = "reader.dark_theme",
+        read = { reader.prefs.first().darkTheme.id },
+        write = { raw ->
+            val preset = ReaderTheme.Preset.fromId(raw)
+            if (preset == null || !preset.isDarkPage || preset.id != raw) {
+                false
+            } else {
+                reader.setDarkTheme(preset)
+                true
+            }
+        },
+    ),
+    SyncableSetting(
+        key = "reader.auto_night_mode",
+        read = { reader.prefs.first().autoNightMode.toString() },
+        write = { raw -> writeBoolean(raw) { reader.setAutoNightMode(it, normalizeTheme = false) } },
+    ),
+    SyncableSetting(
+        key = "reader.night_start_minutes",
+        read = { reader.prefs.first().nightStartMinutes.toString() },
+        write = { raw ->
+            writeMinutesOfDay(raw) { reader.setNightStartMinutes(it) }
+        },
+    ),
+    SyncableSetting(
+        key = "reader.night_end_minutes",
+        read = { reader.prefs.first().nightEndMinutes.toString() },
+        write = { raw ->
+            writeMinutesOfDay(raw) { reader.setNightEndMinutes(it) }
+        },
+    ),
+    SyncableSetting(
+        key = "reader.custom_accent",
+        read = {
+            reader.prefs.first().customAccent?.let { formatHex(it).removePrefix("#") }
+                ?: SETTING_UNSET
+        },
+        write = { raw ->
+            if (raw == SETTING_UNSET) {
+                reader.setCustomAccent(null)
+                true
+            } else {
+                val parsed = parseHexColor(raw)
+                val canonical = parsed?.let { formatHex(it).removePrefix("#") }
+                if (canonical == null || canonical != raw) {
+                    false
+                } else {
+                    reader.setCustomAccent(canonical.toInt(16))
+                    true
+                }
+            }
+        },
+    ),
+    SyncableSetting(
+        key = "reader.dim_images_in_dark",
+        read = { reader.prefs.first().dimImagesInDark.toString() },
+        write = { raw -> writeBoolean(raw) { reader.setDimImagesInDark(it) } },
+        affectsOpenBook = false,
     ),
     SyncableSetting(
         key = "reader.line_height",
@@ -386,6 +480,16 @@ private suspend fun writeNumber(
     // A build whose notches are finer is a build this one cannot follow,
     // which is the same answer it gives an unrecognised font.
     if (range is TypographyRange.Slider && range.snapsStoredValues && range.snap(v) != v) return false
+    set(v)
+    return true
+}
+
+private suspend fun writeMinutesOfDay(
+    raw: String,
+    set: suspend (Int) -> Unit,
+): Boolean {
+    val v = raw.toIntOrNull() ?: return false
+    if (v !in 0..1439 || v.toString() != raw) return false
     set(v)
     return true
 }

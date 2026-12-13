@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import com.chmouel.liseur.ui.library.BrowserDownloadDialog
 import androidx.compose.material3.Text
@@ -58,6 +59,8 @@ import com.chmouel.liseur.domain.ResumeCandidate
 import com.chmouel.liseur.domain.shouldResume
 import com.chmouel.liseur.providers.ServicesEntry
 import com.chmouel.liseur.providers.ServicesScreen
+import com.chmouel.liseur.insights.LocalCrashPrompt
+import com.chmouel.liseur.insights.hasPendingCrashReport
 import com.chmouel.liseur.reader.ReaderActivity
 import com.chmouel.liseur.ui.launchPicker
 import kotlinx.coroutines.launch
@@ -74,17 +77,19 @@ import com.chmouel.liseur.vocabulary.VocabularyWordEditor
 import com.chmouel.liseur.ui.stats.ReadingStatsScreen
 import com.chmouel.liseur.ui.stats.ReadingStatsViewModel
 import com.chmouel.liseur.ui.library.BookActionsSheet
+import com.chmouel.liseur.ui.library.BookFileActions
+import com.chmouel.liseur.ui.library.BookFileTransferViewModel
 import com.chmouel.liseur.ui.library.BookDetailsScreen
 import com.chmouel.liseur.ui.library.BookDetailsUiState
 import com.chmouel.liseur.ui.library.BookDetailsViewModel
 import com.chmouel.liseur.ui.library.canDownload
-import com.chmouel.liseur.translate.WholeBookTranslationScreen
 import com.chmouel.liseur.ui.library.BrowseLibrariesRoute
 import com.chmouel.liseur.ui.library.ConfirmLocalDeleteDialog
 import com.chmouel.liseur.ui.library.ConfirmRemoveDownloadDialog
 import com.chmouel.liseur.ui.library.ConfirmRemoveFromLibraryDialog
 import com.chmouel.liseur.ui.library.ConfirmServerDeleteDialog
 import com.chmouel.liseur.ui.library.LibraryScreen
+import com.chmouel.liseur.ui.library.rememberBookFileActions
 import com.chmouel.liseur.ui.library.SeriesPickerSheet
 import com.chmouel.liseur.ui.library.SeriesScreen
 import com.chmouel.liseur.ui.library.LibraryViewModel
@@ -174,6 +179,8 @@ import com.chmouel.liseur.ui.navigation.tag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
@@ -237,6 +244,7 @@ class MainActivity : ComponentActivity() {
                     eInk = LocalEInk.current,
                     colorEInk = settings.colorEInk,
                 ) {
+                    LocalCrashPrompt()
                     val resolution by launchModel.ready.collectAsStateWithLifecycle()
                     LiseurApp(
                         settingsState,
@@ -297,6 +305,8 @@ class MainActivity : ComponentActivity() {
     private suspend fun resumeLastBook(leftFromReader: Boolean) {
         val container = container
         if (!container.appSettings.current().resumeLastBook) return
+        // Reopening the same book could crash again before the report can be reviewed.
+        if (hasPendingCrashReport()) return
         val book = container.database.bookDao().mostRecentlyOpened()
         val stored = book?.let { container.database.readingProgressDao().get(it.url) }
         val candidate = book?.openableUri()?.let { fileUrl ->
@@ -344,13 +354,23 @@ private fun LiseurApp(
     val backStack = rememberSaveable(saver = RouteBackStackSaver) {
         mutableStateListOf<Route>(Route.Library)
     }
+    var pendingEditDetailsUrl by rememberSaveable { mutableStateOf<String?>(null) }
     val topRouteTag = backStack.lastOrNull()?.tag ?: Route.Library.tag
     LaunchedEffect(topRouteTag) {
         onScreenChanged(topRouteTag)
     }
+    LaunchedEffect(backStack.size, backStack.lastOrNull(), pendingEditDetailsUrl) {
+        val pending = pendingEditDetailsUrl ?: return@LaunchedEffect
+        if (backStack.none { it is Route.BookDetails && it.bookUrl == pending }) {
+            pendingEditDetailsUrl = null
+        }
+    }
     var libraryLaunchId by rememberSaveable { mutableStateOf(0L) }
     var openFreeCatalogs by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
+    val bookFileSnackbar = remember { SnackbarHostState() }
+    val bookFileModel: BookFileTransferViewModel = viewModel()
+    val bookFiles = rememberBookFileActions(bookFileSnackbar, bookFileModel)
     LaunchedEffect(launch?.request?.id) {
         val resolved = launch ?: return@LaunchedEffect
         val request = resolved.request
@@ -617,7 +637,6 @@ private fun LiseurApp(
                 }
             },
             serverSyncStatus = context.container.syncReporting.status,
-            serverSyncReport = context.container.syncReporting.report,
             kosyncPeer = context.container.kosyncAccount.peer,
             intelligenceRows = {
                 Column(Modifier.settingsAnchor(SettingsEntries.Translation)) {
@@ -688,6 +707,7 @@ private fun LiseurApp(
                             .collectAsStateWithLifecycle(initialValue = null)
                         val libraryRouteContent: @Composable (MainTab?) -> Unit = { forcedView ->
                             LibraryRoute(
+                                bookFiles = bookFiles,
                                 widgetRequest = launch?.request?.takeIf { !it.shortcut && it.bookUrl != null },
                                 onWidgetHandled = { launch?.request?.let(onLaunchHandled) },
                                 onOpenSettings = {
@@ -710,12 +730,19 @@ private fun LiseurApp(
                                 onOpenVocabularyPassage = openVocabularyPassage,
                                 onOpenTranslation = { backStack.push(Route.Translation) },
                                 onSyncNow = {
-                                    context.container.positionSync.request(com.chmouel.liseur.sync.SyncScope.Full)
+                                    context.container.positionSync.request(com.chmouel.liseur.sync.SyncScope.Manual)
                                 },
                                 onOpenBookStats = { book ->
                                     backStack.push(Route.BookStats(book.url, book.displayTitle))
                                 },
-                                onOpenBookDetails = { book -> backStack.push(Route.BookDetails(book.url)) },
+                                onOpenBookDetails = { book ->
+                                    if (pendingEditDetailsUrl == book.url) pendingEditDetailsUrl = null
+                                    backStack.push(Route.BookDetails(book.url))
+                                },
+                                onEditBookDetails = { book ->
+                                    pendingEditDetailsUrl = book.url
+                                    backStack.push(Route.BookDetails(book.url))
+                                },
                                 onConnectServer = { backStack.push(Route.ServerAccount) },
                                 onConnectEmptyLibrary = { backStack.push(Route.ServerAccount) },
                                 onOpenSyncSettings = {
@@ -1038,6 +1065,12 @@ private fun LiseurApp(
                                     library.resetBookSeries(book)
                                 }
                             },
+                            editInitially = pendingEditDetailsUrl == target.bookUrl,
+                            onInitialEditConsumed = {
+                                if (pendingEditDetailsUrl == target.bookUrl) {
+                                    pendingEditDetailsUrl = null
+                                }
+                            },
                             reviewPublicNote = { context.container.readingTracker.reviewPublicNote(target.bookUrl) },
                             extraSection = { section ->
                                 context.container.readingTracker.BookDetailsSection(
@@ -1193,6 +1226,16 @@ private fun LiseurApp(
                             prefs = readerPrefs,
                             appIsDark = appIsDark,
                             onTheme = { scope.launch { readerPreferences.setTheme(it) } },
+                            onLightTheme = { scope.launch { readerPreferences.setLightTheme(it) } },
+                            onDarkTheme = { scope.launch { readerPreferences.setDarkTheme(it) } },
+                            onAutoNightMode = { scope.launch { readerPreferences.setAutoNightMode(it) } },
+                            onNightSchedule = { start, end ->
+                                scope.launch { readerPreferences.setNightSchedule(start, end) }
+                            },
+                            onCustomAccent = { scope.launch { readerPreferences.setCustomAccent(it) } },
+                            onDimImagesInDark = {
+                                scope.launch { readerPreferences.setDimImagesInDark(it) }
+                            },
                             onFont = { scope.launch { readerPreferences.setFont(it) } },
                             onFontSize = { scope.launch { readerPreferences.setFontSize(it) } },
                             onLineHeight = { scope.launch { readerPreferences.setLineHeight(it) } },
@@ -1203,7 +1246,9 @@ private fun LiseurApp(
                             onSyncVerticalMargins = {
                                 scope.launch { readerPreferences.setSyncVerticalMargins(it) }
                             },
-                            onBrightness = { scope.launch { readerPreferences.setBrightness(it) } },
+                            onBrightness = { slot, value ->
+                                scope.launch { readerPreferences.setBrightness(slot, value) }
+                            },
                             onColumnMode = { scope.launch { readerPreferences.setColumnMode(it) } },
                             onFooterMode = { scope.launch { readerPreferences.setFooterMode(it) } },
                             onFooterField = { slot, field ->
@@ -1345,6 +1390,12 @@ private fun LiseurApp(
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
+    SnackbarHost(
+        hostState = bookFileSnackbar,
+        modifier = Modifier.align(Alignment.BottomCenter).then(
+            if (shownTab != null) Modifier.padding(bottom = mainTabBarSpace()) else Modifier.navigationBarsPadding(),
+        ),
+    )
     }
 }
 
@@ -1456,6 +1507,7 @@ private fun ServerAccountRoute(
 
 @Composable
 private fun LibraryRoute(
+    bookFiles: BookFileActions,
     onOpenVocabulary: () -> Unit,
     onReviewVocabulary: () -> Unit,
     onOpenVocabularyPassage: (VocabularyOccurrence) -> Unit,
@@ -1466,6 +1518,7 @@ private fun LibraryRoute(
     onSyncNow: suspend () -> com.chmouel.liseur.data.remote.SyncOutcome,
     onOpenBookStats: (com.chmouel.liseur.data.db.Book) -> Unit,
     onOpenBookDetails: (com.chmouel.liseur.data.db.Book) -> Unit,
+    onEditBookDetails: (com.chmouel.liseur.data.db.Book) -> Unit,
     onConnectServer: () -> Unit,
     onConnectEmptyLibrary: () -> Unit = onConnectServer,
     onOpenSyncSettings: () -> Unit = onConnectServer,
@@ -1670,7 +1723,6 @@ private fun LibraryRoute(
     }
 
     var seriesSheetBook by remember { mutableStateOf<com.chmouel.liseur.data.db.Book?>(null) }
-    var seriesTranslationBook by remember { mutableStateOf<com.chmouel.liseur.data.db.Book?>(null) }
     var seriesServerDelete by remember { mutableStateOf<com.chmouel.liseur.data.db.Book?>(null) }
     var seriesLocalDelete by remember { mutableStateOf<com.chmouel.liseur.data.db.Book?>(null) }
     var seriesRemoveDownload by remember { mutableStateOf<com.chmouel.liseur.data.db.Book?>(null) }
@@ -1743,7 +1795,10 @@ private fun LibraryRoute(
                 onSetArchived = { viewModel.setArchived(book, it); seriesSheetBook = null },
                 onOpenStats = { onOpenBookStats(book); seriesSheetBook = null },
                 onOpenDetails = { onOpenBookDetails(book); seriesSheetBook = null },
-                onOpenTranslation = { seriesTranslationBook = book; seriesSheetBook = null },
+                onEditDetails = { onEditBookDetails(book); seriesSheetBook = null },
+                onShareFile = { bookFiles.share(book); seriesSheetBook = null },
+                onSaveCopy = { bookFiles.save(book); seriesSheetBook = null },
+                onOpenTranslationSettings = onOpenTranslation,
                 // Refiling from inside a series is chiefly how a volume
                 // that landed on the wrong shelf gets off it, so it is
                 // offered here as well as on the shelf.
@@ -1764,14 +1819,6 @@ private fun LibraryRoute(
                     viewModel.uploadToServer(book)
                     seriesSheetBook = null
                 },
-            )
-        }
-        seriesTranslationBook?.let { book ->
-            WholeBookTranslationScreen(
-                bookUrl = book.url,
-                onDismiss = { seriesTranslationBook = null },
-                onBack = { seriesTranslationBook = null; seriesSheetBook = book },
-                onOpenSettings = { seriesTranslationBook = null; onOpenTranslation() },
             )
         }
         seriesSheetRefile?.let { book ->
@@ -1927,6 +1974,9 @@ private fun LibraryRoute(
         onOpenVocabulary = onOpenVocabulary,
         onOpenBookStats = onOpenBookStats,
         onOpenBookDetails = onOpenBookDetails,
+        onEditBookDetails = onEditBookDetails,
+        onShareBookFile = bookFiles.share,
+        onSaveBookCopy = bookFiles.save,
         onConnectServer = onConnectServer,
         onConnectEmptyLibrary = onConnectEmptyLibrary,
         onOpenSyncSettings = onOpenSyncSettings,
@@ -1951,9 +2001,6 @@ private fun LibraryRoute(
         onUploadPendingAlways = viewModel::uploadPendingAlways,
         onDismissUploadPrompt = viewModel::dismissUploadPrompt,
         onDismissCatalogPartial = viewModel::dismissCatalogPartial,
-        onSetSeries = viewModel::setBookSeries,
-        onResetSeries = viewModel::resetBookSeries,
-        onResetSharedSeries = viewModel::resetBookSharedSeries,
         deleteFailures = viewModel.deleteFailures,
         onRefresh = viewModel::refreshAll,
         onSyncNow = onSyncNow,

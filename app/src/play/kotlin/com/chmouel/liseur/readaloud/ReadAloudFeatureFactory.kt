@@ -22,6 +22,7 @@ object ReadAloudFeatureFactory {
         paused = container.pausedListening,
         connections = container.serverConnections,
         accounts = container.serviceAccounts,
+        beginOutcome = { container.usageReporting.readAloudReporter() },
     ) { control ->
         listOf(
             DeviceSpeechService(context, container.appSettings, control),

@@ -161,7 +161,7 @@ class WorkResolver(
         if (book.browseServerId != null) {
             null
         } else {
-            ServerKind.LISEUR_SYNC.remoteId(book.url) ?: book.remoteUuid
+            book.remoteUuid ?: ServerKind.LISEUR_SYNC.remoteId(book.url)
         }
 
     /**
@@ -214,6 +214,25 @@ class WorkResolver(
         return resolveByIdentifiers(book, existing, peerId, baseUrl, credentials)
     }
 
+    /** Resolves a book by the catalog id supplied by the account that owns it. */
+    suspend fun resolveCatalogBook(
+        book: Book,
+        catalogBookId: String,
+        peerId: String,
+        baseUrl: String,
+        credentials: RemoteCredentials,
+        timeoutMillis: Long? = null,
+    ): WorkResolution {
+        val existing = dao.alias(book.url, peerId)
+        existing?.let {
+            when {
+                it.usable -> return WorkResolution.Named(it)
+                it.confidence == WorkAlias.REJECTED -> return WorkResolution.Unresolved(cause = null)
+            }
+        }
+        return resolveCatalog(book, catalogBookId, existing, peerId, baseUrl, credentials, timeoutMillis)
+    }
+
     /**
      * Names a book this server already catalogs.
      *
@@ -230,6 +249,7 @@ class WorkResolver(
         peerId: String,
         baseUrl: String,
         credentials: RemoteCredentials,
+        timeoutMillis: Long? = null,
     ): WorkResolution {
         val answer = try {
             http.post(
@@ -241,6 +261,7 @@ class WorkResolver(
                     if (existing?.confirmed == true) put("confirmed", true)
                 },
                 expected = setOf(LiseurSyncHttp.CONFLICT),
+                timeoutMillis = timeoutMillis,
             )
         } catch (rejection: LiseurSyncRejection) {
             return ambiguous(book, peerId, rejection)
@@ -265,8 +286,14 @@ class WorkResolver(
         peerId: String,
         answer: JSONObject,
     ): WorkResolution {
-        val workId = answer.optString("work_id").takeIf { it.isNotEmpty() }
+        val alias = catalogAlias(book, existing, peerId, answer)
             ?: return WorkResolution.Unresolved(cause = null)
+        if (!dao.saveResolution(book, alias)) return WorkResolution.Unresolved(cause = null)
+        return if (alias.usable) WorkResolution.Named(alias) else WorkResolution.NeedsConfirming(alias)
+    }
+
+    private fun catalogAlias(book: Book, existing: WorkAlias?, peerId: String, answer: JSONObject): WorkAlias? {
+        val workId = answer.optString("work_id").takeIf { it.isNotEmpty() } ?: return null
         // The digest the server matched on, when it said which: kept so
         // ops can carry the edition without the file ever being hashed
         // here.
@@ -283,7 +310,7 @@ class WorkResolver(
         } else {
             WorkAlias.HIGH
         }
-        val alias = WorkAlias(
+        return WorkAlias(
             bookUrl = book.url,
             peerId = peerId,
             workId = workId,
@@ -303,13 +330,6 @@ class WorkResolver(
             editionSha = editionSha ?: if (sameWork) existing?.editionSha else null,
             resolvedAt = now(),
         )
-        if (!dao.saveResolution(book, alias)) return WorkResolution.Unresolved(cause = null)
-
-        return if (alias.usable) {
-            WorkResolution.Named(alias)
-        } else {
-            WorkResolution.NeedsConfirming(alias)
-        }
     }
 
     /**
@@ -403,22 +423,23 @@ class WorkResolver(
                 return filed
             } ?: return filed
 
-            for (index in 0 until answers.length()) {
-                val answer = answers.optJSONObject(index) ?: continue
+            val entries = chunk.groupBy { it.second }
+            val resolutions = (0 until answers.length()).mapNotNull { index ->
+                val answer = answers.optJSONObject(index) ?: return@mapNotNull null
                 // Results come back in the order they were asked for,
                 // but the id is matched rather than the position
                 // trusted: filing one book's work under another's url
                 // would sync the wrong reading into it.
-                val entry = chunk.firstOrNull { it.second == answer.optString("book_id") }
-                    ?: continue
+                val entry = entries[answer.optString("book_id")]?.firstOrNull()
+                    ?: return@mapNotNull null
                 // A book refused on its own is left entirely alone. The
                 // per-book pass asks again and takes the answer through
                 // the one path that knows how to put an ambiguity to
                 // the reader.
-                if (answer.optString("error").isNotEmpty()) continue
-                val resolution = applyCatalogAnswer(entry.first, entry.third, peerId, answer)
-                aliasOf(resolution)?.let { filed[entry.first.url] = it }
+                if (answer.optString("error").isNotEmpty()) return@mapNotNull null
+                catalogAlias(entry.first, entry.third, peerId, answer)?.let { entry.first to it }
             }
+            dao.saveResolutions(resolutions).associateByTo(filed) { it.bookUrl }
             sent += chunk.size
         }
         return filed
@@ -438,13 +459,6 @@ class WorkResolver(
             rejection.errorCode == LiseurSyncRejection.BATCH_TOO_LARGE
         if (!aboutSize || tried <= 1) return null
         return rejection.limit?.takeIf { it < tried } ?: (tried / 2)
-    }
-
-    /** The name a resolution settled on, whether or not it may be used yet. */
-    private fun aliasOf(resolution: WorkResolution): WorkAlias? = when (resolution) {
-        is WorkResolution.Named -> resolution.alias
-        is WorkResolution.NeedsConfirming -> resolution.alias
-        else -> null
     }
 
     private suspend fun resolveByIdentifiers(
@@ -579,10 +593,13 @@ class WorkResolver(
     }
 }
 
-internal fun workSourceOf(book: Book): String? =
-    if (book.browseServerId != null) {
-        null
-    } else {
-        book.url.takeIf { url -> ServerKind.entries.any { it.remoteId(url) != null } }
-            ?: book.remoteUuid?.let { ServerKind.LISEUR_SYNC.remoteUrl(it) }
+internal fun workSourceOf(book: Book): String? {
+    if (book.browseServerId != null) return null
+    val urlKind = ServerKind.entries.firstOrNull { it.remoteId(book.url) != null }
+    return when {
+        urlKind != null && book.remoteUuid != null && urlKind.remoteId(book.url) == book.remoteUuid -> book.url
+        book.remoteUuid != null -> ServerKind.LISEUR_SYNC.remoteUrl(book.remoteUuid)
+        urlKind != null -> book.url
+        else -> null
     }
+}

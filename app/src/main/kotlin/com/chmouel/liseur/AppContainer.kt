@@ -186,6 +186,11 @@ class AppContainer(
         ReadingSessionManager(
             dao = database.readingSessionDao(),
             scope = applicationScope,
+            onStarted = {
+                val report = usageReporting.beginSession()
+                val finish: (Long) -> Unit = { duration -> report(com.chmouel.liseur.insights.readingSessionEvent(duration)) }
+                finish
+            },
         )
 
     val bookRemoval =
@@ -197,6 +202,7 @@ class AppContainer(
             progressDao = database.readingProgressDao(),
             annotationDao = database.annotationDao(),
             evaluationDao = database.bookEvaluationDao(),
+            metadataOverrideDao = database.bookMetadataOverrideDao(),
             annotationSyncDao = database.annotationSyncDao(),
             inTransaction = { work -> database.withTransaction { work() } },
             bookOrbitBindings = database.bookOrbitBindingDao(),
@@ -487,6 +493,11 @@ class AppContainer(
             // Awaited, so the clear is recorded before finishing returns; the
             // sync that sends it is only signalled.
             onFinished = { clearTranslationsOnFinish(it) },
+            beginFinish = {
+                val capture = usageReporting.beginSession()
+                val report: () -> Unit = { capture(com.chmouel.liseur.insights.UsageEvent.BOOK_FINISHED) }
+                report
+            },
             // Written in the position queue, so a page turn accepted after the
             // tap is ordered after the choice instead of under it.
             inWriteOrder = { action -> readingPositions.inOrder(action) },
@@ -828,6 +839,7 @@ class AppContainer(
             bookDao = database.bookDao(),
             progressDao = database.readingProgressDao(),
             peerStateDao = database.syncPeerStateDao(),
+            missingDocumentDao = database.kosyncMissingDocumentDao(),
             fingerprints = bookFingerprints,
             device = { deviceIdentity.current() },
             finishedState = finishedState,
@@ -851,6 +863,7 @@ class AppContainer(
             annotationDao = database.annotationDao(),
             syncDao = database.annotationSyncDao(),
             identityDao = database.workIdentityDao(),
+            openableUrls = database.bookDao()::openableUrls,
             inTransaction = { work -> database.withTransaction { work() } },
         )
 
@@ -869,6 +882,7 @@ class AppContainer(
         LiseurSyncTranslations(
             serverDao = database.remoteServerDao(),
             identityDao = database.workIdentityDao(),
+            openableUrls = database.bookDao()::openableUrls,
             // Reached lazily: the pass opens the store on its first run,
             // which is the point on a phone that has translated nothing —
             // the pull fills the cache before the reader asks a service.
@@ -919,6 +933,7 @@ class AppContainer(
             settingsSync = liseurSyncSettings,
             readerIsOpen = { ReaderPresence.isOpen },
             inTransaction = { work -> database.withTransaction { work() } },
+            localNetwork = localNetwork,
         )
 
     /**
@@ -1120,12 +1135,39 @@ class AppContainer(
                 ),
             ),
             carryOn = { PositionSyncWorker.continueBootstrap(context.applicationContext) },
+            onRun = {
+                val capture = usageReporting.beginSession()
+                capture(com.chmouel.liseur.insights.UsageEvent.POSITION_SYNC_STARTED)
+                val report: (com.chmouel.liseur.data.remote.SyncOutcome?) -> Unit = { outcome ->
+                    val event = when (outcome) {
+                        null -> com.chmouel.liseur.insights.UsageEvent.POSITION_SYNC_OTHER_FAILED
+                        com.chmouel.liseur.data.remote.SyncOutcome.Success -> com.chmouel.liseur.insights.UsageEvent.POSITION_SYNC_SUCCEEDED
+                        com.chmouel.liseur.data.remote.SyncOutcome.Incomplete -> com.chmouel.liseur.insights.UsageEvent.POSITION_SYNC_INCOMPLETE
+                        com.chmouel.liseur.data.remote.SyncOutcome.NotApplicable -> com.chmouel.liseur.insights.UsageEvent.POSITION_SYNC_NOT_APPLICABLE
+                        is com.chmouel.liseur.data.remote.SyncOutcome.Failure, is com.chmouel.liseur.data.remote.SyncOutcome.Partial -> {
+                            val reason = when (outcome) {
+                                is com.chmouel.liseur.data.remote.SyncOutcome.Failure -> outcome.reason
+                                is com.chmouel.liseur.data.remote.SyncOutcome.Partial -> outcome.reason
+                            }
+                            when (reason) {
+                                com.chmouel.liseur.data.remote.SyncFailure.Offline, com.chmouel.liseur.data.remote.SyncFailure.Timeout,
+                                com.chmouel.liseur.data.remote.SyncFailure.LocalNetworkBlocked -> com.chmouel.liseur.insights.UsageEvent.POSITION_SYNC_NETWORK_FAILED
+                                com.chmouel.liseur.data.remote.SyncFailure.Unauthorised, com.chmouel.liseur.data.remote.SyncFailure.Forbidden -> com.chmouel.liseur.insights.UsageEvent.POSITION_SYNC_AUTH_FAILED
+                                is com.chmouel.liseur.data.remote.SyncFailure.ServerError -> com.chmouel.liseur.insights.UsageEvent.POSITION_SYNC_SERVER_FAILED
+                                else -> com.chmouel.liseur.insights.UsageEvent.POSITION_SYNC_OTHER_FAILED
+                            }
+                        }
+                    }
+                    capture(event)
+                }
+                report
+            },
         )
 
     private val latestPositionSync =
         LatestPositionSync(
             scope = applicationScope,
-            request = { positionSync.request(SyncScope.Book(it)) },
+            request = { positionSync.request(SyncScope.Book(it, forceLookup = false)) },
             scheduleRetry = { PositionSyncWorker.retryBook(context.applicationContext, it) },
             onError = { message, error -> Log.e("position-sync", message, error) },
         )
@@ -1183,6 +1225,12 @@ class AppContainer(
                 .BookOrbitLocalPositionWriter(database)::save,
             refreshFinished = finishedState::refreshFromProgress,
             markFinished = { finishedState.recordFinished(it) },
+            beginCompletionReport = {
+                val capture = usageReporting.beginSession()
+                val report: () -> Unit = { capture(com.chmouel.liseur.insights.UsageEvent.BOOK_FINISHED) }
+                report
+            },
+            markFinishedWithReport = { book, report -> finishedState.recordFinished(book, report) },
             latestSync = latestPositionSync,
             scheduleClose = {
                 PositionSyncWorker.pushBook(context.applicationContext, it)
@@ -1298,6 +1346,8 @@ class AppContainer(
             networkAvailability = networkAvailability,
             localNetwork = localNetwork,
             metadataDao = database.bookMetadataDao(),
+            identityDao = database.workIdentityDao(),
+            fingerprintOf = { bookFingerprints.of(it) },
         )
 
     private val browseOrbitSessions = mutableMapOf<Long, com.chmouel.liseur.data.bookorbit.BookOrbitSession>()

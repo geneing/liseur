@@ -889,13 +889,24 @@ class LibraryViewModel(
     // and the shelves the reader chose are still there on the Library tab.
     private val _seriesView = savedState.getMutableStateFlow(SERIES_VIEW_KEY, false)
 
+    private suspend fun <T> timedRefresh(stage: String, work: suspend () -> T): T {
+        if (!com.chmouel.liseur.BuildConfig.DEBUG) return work()
+        val start = android.os.SystemClock.elapsedRealtime()
+        android.util.Log.i("LiseurRefresh", "$stage started")
+        try {
+            return work()
+        } finally {
+            android.util.Log.i("LiseurRefresh", "$stage ended after ${android.os.SystemClock.elapsedRealtime() - start} ms")
+        }
+    }
+
     private val refresher =
         LibraryRefresh(
             scope = viewModelScope,
-            scanFolders = { library.rescanAll() },
-            refreshCatalog = { catalog.refresh() },
+            scanFolders = { timedRefresh("folders") { library.rescanAll() } },
+            refreshCatalog = { timedRefresh("catalog") { catalog.refresh() } },
             syncPositions = { requestedAt, snapshot ->
-                positionSync.request(SyncScope.Full, requestedAt, snapshot)
+                timedRefresh("position sync") { positionSync.request(SyncScope.Manual, requestedAt, snapshot) }
             },
         )
 
@@ -1695,16 +1706,18 @@ class LibraryViewModel(
         book: Book,
         finished: Boolean,
     ) {
+        val report = finishedState.finishReporter()
         viewModelScope.launch {
-            finishedState.setFinished(book.url, finished)
-            positionSync.request(SyncScope.Book(book.url), System.currentTimeMillis())
+            finishedState.setFinished(book.url, finished, report)
+            positionSync.request(SyncScope.Book(book.url, forceLookup = false), System.currentTimeMillis())
         }
     }
 
     fun setReadingChoice(book: Book, choice: ReadingStatusChoice) {
+        val report = finishedState.finishReporter()
         viewModelScope.launch {
-            finishedState.setReadingChoice(book.url, choice)
-            positionSync.request(SyncScope.Book(book.url), System.currentTimeMillis())
+            finishedState.setReadingChoice(book.url, choice, report)
+            positionSync.request(SyncScope.Book(book.url, forceLookup = false), System.currentTimeMillis())
         }
     }
 
@@ -1766,10 +1779,11 @@ class LibraryViewModel(
         shelf: SeriesShelf,
         finished: Boolean,
     ) {
+        val report = finishedState.finishReporter()
         viewModelScope.launch {
             val changed = shelf.volumes.filter { it.finished != finished }
             changed
-                .forEach { finishedState.setFinished(it.book.url, finished) }
+                .forEach { finishedState.setFinished(it.book.url, finished, report) }
             if (changed.isNotEmpty()) {
                 positionSync.request(SyncScope.Full, System.currentTimeMillis())
             }
@@ -1777,9 +1791,10 @@ class LibraryViewModel(
     }
 
     fun setSeriesReadingChoice(shelf: SeriesShelf, choice: ReadingStatusChoice) {
+        val report = finishedState.finishReporter()
         viewModelScope.launch {
             shelf.volumes.forEach {
-                finishedState.setReadingChoice(it.book.url, choice)
+                finishedState.setReadingChoice(it.book.url, choice, report)
             }
             positionSync.request(SyncScope.Full, System.currentTimeMillis())
         }

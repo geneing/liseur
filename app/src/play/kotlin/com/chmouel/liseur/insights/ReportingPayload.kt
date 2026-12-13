@@ -19,6 +19,7 @@ internal object ReportingPayload {
         return buildMap {
             put("app_version", version)
             put("\$process_person_profile", false)
+            put("distribution", "play")
             if (feature != null) put("feature", feature)
             if (event == UsageEvent.APP_FOREGROUNDED.wireName) {
                 (extra[SERVER_TYPE_PROPERTY] as? String)

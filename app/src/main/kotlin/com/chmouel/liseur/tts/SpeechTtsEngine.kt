@@ -101,6 +101,9 @@ interface SpeechObserver {
      */
     suspend fun silenceBefore(requestId: TtsEngine.RequestId): Int = 0
 
+    /** A silent request has reached its place and can advance the saved position. */
+    fun onSilentCompletion(requestId: TtsEngine.RequestId) {}
+
     /** True while the request waits for its audio, false once it arrives, fails, or is dropped. */
     fun onWaiting(requestId: TtsEngine.RequestId, waiting: Boolean) {}
 
@@ -245,6 +248,14 @@ class SpeechTtsEngine(
                 request.audio = null
                 request.key = null
                 fail(request, Error.Unplaced())
+                return@launch
+            }
+            if (key.silent) {
+                request.audio?.cancel()
+                request.audio = null
+                request.key = key
+                observer.onSilentCompletion(requestId)
+                finish(request) { onDone(requestId) }
                 return@launch
             }
             if (request.audio != null && request.key != key) {

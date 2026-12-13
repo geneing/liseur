@@ -65,12 +65,126 @@ fun readingColorScheme(
     dark: ColorScheme,
     page: ReaderTheme,
     eInk: Boolean,
+    customAccent: Color? = null,
 ): ColorScheme {
     val paper = page.background
+    if (page is ReaderTheme.Custom) {
+        val ink = page.chromeForeground
+        val stepTarget = if (contrastRatio(ink, lerp(paper, ink, CONTAINER_HIGHEST)) >= BODY_TEXT) {
+            ink
+        } else if (ink.luminance() > paper.luminance()) {
+            Color.Black
+        } else {
+            Color.White
+        }
+        val surfaceMix = { amount: Float -> lerp(paper, stepTarget, amount) }
+        val inkMix = { amount: Float -> lerp(paper, ink, amount) }
+        val surfaceContainerHighest = surfaceMix(CONTAINER_HIGHEST)
+        val quietInk = inkMix(QUIET_INK)
+        val onSurfaceVariant = if (
+            !eInk &&
+            !page.isDim &&
+            contrastRatio(quietInk, surfaceContainerHighest) >= BODY_TEXT &&
+            contrastRatio(quietInk, paper) >= BODY_TEXT
+        ) {
+            quietInk
+        } else {
+            ink
+        }
+        val rawOutline = inkMix(OUTLINE)
+        val outline = if (
+            !page.isDim &&
+            contrastRatio(rawOutline, surfaceContainerHighest) >= BODY_TEXT &&
+            contrastRatio(rawOutline, paper) >= BODY_TEXT
+        ) {
+            rawOutline
+        } else {
+            ink
+        }
+        val base = if (page.isDarkPage) dark else light
+        val candidateAccent = customAccent?.takeIf {
+            !eInk &&
+                contrastRatio(it, surfaceContainerHighest) >= BODY_TEXT &&
+                contrastRatio(it, paper) >= BODY_TEXT
+        }
+        val primarySafe = contrastRatio(base.primary, surfaceContainerHighest) >= BODY_TEXT &&
+            contrastRatio(base.primary, paper) >= BODY_TEXT
+        val resolvedPrimary = when {
+            candidateAccent != null -> candidateAccent
+            primarySafe -> base.primary
+            else -> ink
+        }
+        val resolvedOnPrimary = when {
+            candidateAccent != null -> onAccentFor(candidateAccent)
+            primarySafe -> base.onPrimary
+            else -> paper
+        }
+        val resolvedPrimaryContainer = if (candidateAccent != null) {
+            lerp(paper, candidateAccent, 0.22f)
+        } else {
+            base.primaryContainer
+        }
+        val resolvedOnPrimaryContainer = if (candidateAccent != null) {
+            onPrimaryContainerFor(ink, resolvedPrimaryContainer)
+        } else {
+            base.onPrimaryContainer
+        }
+        val errorSafe = contrastRatio(base.error, surfaceContainerHighest) >= BODY_TEXT &&
+            contrastRatio(base.error, paper) >= BODY_TEXT
+        return base.copy(
+            primary = resolvedPrimary,
+            onPrimary = resolvedOnPrimary,
+            primaryContainer = resolvedPrimaryContainer,
+            onPrimaryContainer = resolvedOnPrimaryContainer,
+            error = if (errorSafe) base.error else ink,
+            onError = if (errorSafe) base.onError else paper,
+            background = paper,
+            onBackground = ink,
+            surface = paper,
+            onSurface = ink,
+            surfaceBright = paper,
+            surfaceDim = surfaceMix(DIM),
+            surfaceContainerLowest = paper,
+            surfaceContainerLow = surfaceMix(CONTAINER_LOW),
+            surfaceContainer = surfaceMix(CONTAINER),
+            surfaceContainerHigh = surfaceMix(CONTAINER_HIGH),
+            surfaceContainerHighest = surfaceContainerHighest,
+            surfaceVariant = surfaceMix(CONTAINER),
+            onSurfaceVariant = onSurfaceVariant,
+            outline = outline,
+            outlineVariant = inkMix(OUTLINE_VARIANT),
+            inverseSurface = ink,
+            inverseOnSurface = paper,
+            scrim = Color.Black,
+            surfaceTint = Color.Transparent,
+        )
+    }
     val ink = page.foreground
     val mix = { amount: Float -> lerp(paper, ink, amount) }
+    val surfaceContainerHighest = mix(CONTAINER_HIGHEST)
+    val base = if (page.isDarkPage) dark else light
+    val candidateAccent = customAccent?.takeIf {
+        !eInk &&
+            contrastRatio(it, surfaceContainerHighest) >= BODY_TEXT &&
+            contrastRatio(it, paper) >= BODY_TEXT
+    }
 
-    return (if (page.isDarkPage) dark else light).copy(
+    val resolvedPrimaryContainer = if (candidateAccent != null) {
+        lerp(paper, candidateAccent, 0.22f)
+    } else {
+        base.primaryContainer
+    }
+    val resolvedOnPrimaryContainer = if (candidateAccent != null) {
+        onPrimaryContainerFor(ink, resolvedPrimaryContainer)
+    } else {
+        base.onPrimaryContainer
+    }
+
+    return base.copy(
+        primary = candidateAccent ?: base.primary,
+        onPrimary = if (candidateAccent != null) onAccentFor(candidateAccent) else base.onPrimary,
+        primaryContainer = resolvedPrimaryContainer,
+        onPrimaryContainer = resolvedOnPrimaryContainer,
         background = paper,
         onBackground = ink,
         surface = paper,
@@ -82,7 +196,7 @@ fun readingColorScheme(
         surfaceContainerLow = mix(CONTAINER_LOW),
         surfaceContainer = mix(CONTAINER),
         surfaceContainerHigh = mix(CONTAINER_HIGH),
-        surfaceContainerHighest = mix(CONTAINER_HIGHEST),
+        surfaceContainerHighest = surfaceContainerHighest,
         surfaceVariant = mix(CONTAINER),
         // A wash under full ink dithers to grey on electronic paper, and
         // a dim page has no contrast to spare for one, so on both the
@@ -101,6 +215,20 @@ fun readingColorScheme(
         surfaceTint = Color.Transparent,
     )
 }
+
+private fun onAccentFor(accent: Color): Color =
+    if (contrastRatio(Color.White, accent) >= contrastRatio(Color.Black, accent)) {
+        Color.White
+    } else {
+        Color.Black
+    }
+
+private fun onPrimaryContainerFor(ink: Color, primaryContainer: Color): Color =
+    if (contrastRatio(ink, primaryContainer) >= BODY_TEXT) {
+        ink
+    } else {
+        onAccentFor(primaryContainer)
+    }
 
 /*
  * How much ink each derived colour carries.
@@ -121,7 +249,7 @@ private const val CONTAINER = 0.07f
 private const val CONTAINER_HIGH = 0.10f
 private const val CONTAINER_HIGHEST = 0.13f
 private const val DIM = 0.10f
-private const val QUIET_INK = 0.80f
+private const val QUIET_INK = 0.82f
 private const val OUTLINE = 0.65f
 private const val OUTLINE_VARIANT = 0.22f
 
@@ -168,6 +296,7 @@ internal fun loadingAccentOn(page: ReaderTheme, appAccent: Color, fallback: Colo
  * text, as it is in the definition sheet. An indicator carries no glyphs,
  * so 1.4.11 Non-text Contrast is the rule it has to meet.
  */
+private const val BODY_TEXT = 4.5
 private const val CONTROL = 3.0
 
 /**
@@ -179,7 +308,7 @@ private const val CONTROL = 3.0
  * comes from a [ColorScheme] or a [ReaderTheme], and those are opaque by
  * construction.
  */
-internal fun contrastRatio(a: Color, b: Color): Double {
+fun contrastRatio(a: Color, b: Color): Double {
     val la = a.luminance().toDouble()
     val lb = b.luminance().toDouble()
     return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)

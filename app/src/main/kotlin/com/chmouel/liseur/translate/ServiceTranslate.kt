@@ -55,6 +55,7 @@ internal class ServiceTranslate(
     override val offersSetup: Boolean = false,
     private val database: com.chmouel.liseur.data.db.LiseurDatabase? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val beginPassage: () -> (TranslationError?) -> Unit = { {} },
 ) : TranslateFeature {
     suspend fun preferences(bookUrl: String?, target: String): BookTranslationPreferences {
         val db = database ?: return BookTranslationPreferences()
@@ -165,10 +166,20 @@ internal class ServiceTranslate(
         target: String,
         book: BookFacts? = null,
         bookUrl: String? = null,
-    ): String = requests.run({ service.owner(settings.settings.first()) }) {
-        val about = TranslationBookContext.render(bookOf(service, settings.settings.first()), book)
-        val run = service.open(source, target, settings.settings.first(), preferences(bookUrl, target))
-        try { run.translate(passage, null, about) } finally { run.close() }
+    ): String {
+        val report = beginPassage()
+        return try {
+            val result = requests.run({ service.owner(settings.settings.first()) }) {
+                val about = TranslationBookContext.render(bookOf(service, settings.settings.first()), book)
+                val run = service.open(source, target, settings.settings.first(), preferences(bookUrl, target))
+                try { run.translate(passage, null, about) } finally { run.close() }
+            }
+            runCatching { report(null) }
+            result
+        } catch (error: TranslationError) {
+            runCatching { report(error) }
+            throw error
+        }
     }
 
     /** A whole-book run never rebinds or falls back to an on-device translator. */
@@ -409,15 +420,6 @@ internal class ServiceTranslate(
         val target = TranslationLanguages.target(s.translationTarget, app)
         val step = TranslationStep.languages(service.configured.first(), service.detectsLanguage, source, target, service.targets(source))
         return PageTranslationModes.Mode(source, target).takeIf { step == TranslationStep.Translate }
-    }
-
-    override suspend fun translatesWholeBooks(): Boolean {
-        val service = try {
-            wholeBookService(settings.settings.first())
-        } catch (_: TranslationError.NotSetUp) {
-            return false
-        }
-        return service.configured.first()
     }
 
     private fun resolve(s: AppSettings): TranslationService {

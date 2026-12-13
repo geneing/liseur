@@ -55,8 +55,16 @@ class CompositePositionSync(private val peers: List<PeerPositionSync>) : Positio
     override suspend fun syncAll(snapshot: SyncSnapshot?, carryingOn: Boolean): SyncOutcome =
         fold(peers.map { it.syncAll(snapshot, carryingOn) })
 
-    override suspend fun syncBook(bookUrl: String): SyncOutcome =
-        fold(peers.map { it.syncBook(bookUrl) })
+    override suspend fun syncManually(snapshot: SyncSnapshot?): SyncOutcome =
+        fold(peers.map { it.syncManually(snapshot) })
+
+    override suspend fun automaticSyncMaySkipBooks(): Boolean =
+        peers.any { it.automaticSyncMaySkipBooks() }
+
+    override suspend fun syncBook(bookUrl: String): SyncOutcome = syncBook(bookUrl, forceLookup = true)
+
+    override suspend fun syncBook(bookUrl: String, forceLookup: Boolean): SyncOutcome =
+        fold(peers.map { it.syncBook(bookUrl, forceLookup) })
 
     override suspend fun canSync(bookUrl: String): Boolean =
         peers.any { it.canSync(bookUrl) }
@@ -80,11 +88,13 @@ class CompositePositionSync(private val peers: List<PeerPositionSync>) : Positio
      * partner's position must reach that partner and no other, and by
      * the time it is made this composite is long out of the picture.
      */
-    override suspend fun previewBook(bookUrl: String): PreviewOutcome {
+    override suspend fun previewBook(bookUrl: String): PreviewOutcome = previewBook(bookUrl, forceLookup = true)
+
+    override suspend fun previewBook(bookUrl: String, forceLookup: Boolean): PreviewOutcome {
         var failure: SyncFailure? = null
         var empty: PreviewOutcome.Ready? = null
         for (peer in peers) {
-            when (val outcome = peer.previewBook(bookUrl)) {
+            when (val outcome = peer.previewBook(bookUrl, forceLookup)) {
                 is PreviewOutcome.Ready -> {
                     val named = PreviewOutcome.Ready(outcome.preview.from(peer))
                     if (named.preview.remote != null || named.preview.furthest != null) return named

@@ -542,6 +542,41 @@ class KomgaSyncRepositoryTest {
         val row = requireNotNull(db.readingProgressDao().get(bookUrl))
         assertFalse(row.isDirty)
         assertEquals(0.8, row.agreedProgression!!, 1e-9)
+
+        val progress = db.readingProgressDao()
+        progress.recordLocal(bookUrl, locatorJson("/OEBPS/ch2.xhtml", 0.1, 0.2), 0.2, null, "Reading", 6_000)
+        server.enqueue(json(bookJson(page = 320, completed = false, readDate = "2024-06-01T10:00:00Z")))
+        server.enqueue(json(progressionJson(locator.toString())))
+        server.enqueue(MockResponse(code = 204))
+        assertEquals(SyncOutcome.Success, sync.syncBook(bookUrl))
+        assertEquals("PUT", requests().last().method)
+        assertEquals(0.2, requireNotNull(progress.get(bookUrl)).agreedProgression!!, 1e-9)
+    }
+
+    @Test
+    fun `an unchanged snapped server position preserves a reread`() = runTest {
+        connect()
+        val progress = db.readingProgressDao()
+        progress.recordLocal(bookUrl, locatorJson("/OEBPS/ch9.xhtml", 0.25, 0.8), 0.8, null, "Reading", 5_000)
+        val snapped = """{"href":"OEBPS/ch9.xhtml","locations":{"progression":0.24,"totalProgression":0.79}}"""
+        server.enqueue(json(bookJson(page = null, completed = false, readDate = null)))
+        server.enqueue(MockResponse(code = 400))
+        server.enqueue(json("""{"positions":[$snapped]}"""))
+        server.enqueue(MockResponse(code = 204))
+        assertEquals(SyncOutcome.Success, sync.syncBook(bookUrl))
+        assertEquals(0.79, progress.get(bookUrl)!!.agreedProgression!!, 1e-9)
+
+        server.enqueue(json(bookJson(page = 316, completed = false, readDate = "2024-06-01T10:00:00Z")))
+        server.enqueue(json(progressionJson(snapped)))
+        assertEquals(SyncOutcome.Success, sync.syncBook(bookUrl))
+        assertEquals(0.79, progress.get(bookUrl)!!.agreedProgression!!, 1e-9)
+
+        progress.recordLocal(bookUrl, locatorJson("/OEBPS/ch2.xhtml", 0.1, 0.2), 0.2, null, "Reading", 6_000)
+        server.enqueue(json(bookJson(page = 316, completed = false, readDate = "2024-06-01T10:00:00Z")))
+        server.enqueue(json(progressionJson(snapped)))
+        server.enqueue(MockResponse(code = 204))
+        assertEquals(SyncOutcome.Success, sync.syncBook(bookUrl))
+        assertEquals(0.2, progress.get(bookUrl)!!.agreedProgression!!, 1e-9)
     }
 
     @Test
@@ -606,7 +641,7 @@ class KomgaSyncRepositoryTest {
     // -- Disagreeing ------------------------------------------------------
 
     @Test
-    fun `both sides moving is preserved rather than decided`() = runTest {
+    fun `both sides moving adopts the further remote position`() = runTest {
         connect()
         val progress = db.readingProgressDao()
         progress.recordLocal(
@@ -633,11 +668,9 @@ class KomgaSyncRepositoryTest {
         assertEquals(SyncOutcome.Success, sync.syncBook(bookUrl))
 
         val row = requireNotNull(progress.get(bookUrl))
-        // Neither side is thrown away: this is a question for whoever is
-        // holding the device, not for a background job.
-        assertEquals(0.4, row.totalProgression!!, 1e-9)
-        assertEquals(0.6, row.pendingProgression!!, 1e-9)
-        assertEquals(0.6, sync.preservedConflict(bookUrl)!!.remote!!, 1e-9)
+        assertEquals(0.6, row.totalProgression!!, 1e-9)
+        assertNull(row.pendingProgression)
+        assertNull(sync.preservedConflict(bookUrl))
     }
 
     @Test

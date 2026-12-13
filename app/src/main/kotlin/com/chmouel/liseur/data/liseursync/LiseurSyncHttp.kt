@@ -7,12 +7,14 @@ import com.chmouel.liseur.data.remote.RemoteHttp
 import com.chmouel.liseur.data.remote.RemoteHttpFailure
 import com.chmouel.liseur.data.remote.SyncFailure
 import com.chmouel.liseur.data.remote.failureForCode
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -121,18 +123,52 @@ class LiseurSyncHttp(private val http: RemoteHttp = RemoteHttp()) {
         url: String,
         credentials: RemoteCredentials?,
         expected: Set<Int> = emptySet(),
-    ): JSONObject = send(Request.Builder().url(url).get(), credentials, expected)
+        timeoutMillis: Long? = null,
+    ): JSONObject = send(Request.Builder().url(url).get(), credentials, expected, timeoutMillis)
 
     suspend fun post(
         url: String,
         credentials: RemoteCredentials?,
         json: JSONObject,
         expected: Set<Int> = emptySet(),
+        timeoutMillis: Long? = null,
     ): JSONObject = send(
         Request.Builder().url(url).post(json.toString().toRequestBody(JSON)),
         credentials,
         expected,
+        timeoutMillis,
     )
+
+    private val unscopedReadRoutes = mutableSetOf<String>()
+
+    suspend fun readForWorks(
+        url: String,
+        credentials: RemoteCredentials,
+        workIds: Set<String>,
+        expected: Set<Int> = emptySet(),
+        stillCurrent: suspend () -> Boolean,
+    ): JSONObject? {
+        val route = url.substringBefore('?')
+        if (route !in unscopedReadRoutes && workIds.size <= 20_000) {
+            if (!stillCurrent()) return null
+            try {
+                return post(
+                    url, credentials, JSONObject().put("work_ids", JSONArray(workIds)),
+                    expected = setOf(NOT_FOUND, METHOD_NOT_ALLOWED, TOO_LARGE),
+                )
+            } catch (e: LiseurSyncRejection) {
+                when {
+                    e.code == METHOD_NOT_ALLOWED ||
+                        (e.code == NOT_FOUND && e.rawBody.trim() == "404 page not found") ->
+                        unscopedReadRoutes += route
+                    e.code == TOO_LARGE -> Unit
+                    else -> throw e
+                }
+            }
+        }
+        if (!stillCurrent()) return null
+        return get(url, credentials, expected)
+    }
 
     suspend fun put(
         url: String,
@@ -235,9 +271,12 @@ class LiseurSyncHttp(private val http: RemoteHttp = RemoteHttp()) {
         builder: Request.Builder,
         credentials: RemoteCredentials?,
         expected: Set<Int>,
+        timeoutMillis: Long? = null,
     ): JSONObject = withContext(Dispatchers.IO) {
         val request = builder.also { credentials?.signInto(it) }.build()
-        http.client.newCall(request).execute().use { response ->
+        val call = http.client.newCall(request)
+        if (timeoutMillis != null) call.timeout().timeout(timeoutMillis, TimeUnit.MILLISECONDS)
+        call.execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (response.code in expected) {
                 throw LiseurSyncRejection(response.code, parseOrNull(text), text)

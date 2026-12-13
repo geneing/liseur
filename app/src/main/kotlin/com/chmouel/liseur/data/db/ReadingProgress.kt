@@ -7,6 +7,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.chmouel.liseur.data.CanonicalJson
 import com.chmouel.liseur.data.remote.OpenBooks
 import com.chmouel.liseur.domain.FinishedOverride
 import com.chmouel.liseur.domain.NarrativeCoverage
@@ -79,6 +80,7 @@ data class ReadingProgress(
     val localRevision: Long = 0,
     @ColumnInfo(name = "acked_revision", defaultValue = "0")
     val ackedRevision: Long = 0,
+    @ColumnInfo(name = "agreed_locator_json") val agreedLocatorJson: String? = null,
     @ColumnInfo(name = "agreed_progression") val agreedProgression: Double? = null,
     @ColumnInfo(name = "agreed_status") val agreedStatus: String? = null,
     /** Which account the baseline was agreed with. */
@@ -107,6 +109,8 @@ data class ReadingProgress(
     /** Changes only when the saved passage changes, not when status changes. */
     @ColumnInfo(name = "position_revision", defaultValue = "0")
     val positionRevision: Long = 0,
+    /** Revision of the last move when subsequent checkpoints saved the same position. */
+    @ColumnInfo(name = "last_move_revision") val lastMoveRevision: Long? = null,
     @ColumnInfo(name = "peak_progression") val peakProgression: Double? = null,
     @ColumnInfo(name = "peak_locator") val peakLocator: String? = null,
     @ColumnInfo(name = "peak_revision") val peakRevision: Long? = null,
@@ -229,6 +233,12 @@ abstract class ReadingProgressDao {
      * For when the file at a path turns out to hold a different book, so
      * none of it describes anything that still exists.
      */
+    @Query("SELECT locator_json FROM reading_progress WHERE book_url = :bookUrl AND total_progression IS :progression")
+    protected abstract suspend fun storedLocator(bookUrl: String, progression: Double?): String?
+
+    private suspend fun comparisonLocator(bookUrl: String, incoming: String?, progression: Double?): String =
+        matchingLocator(storedLocator(bookUrl, progression), incoming ?: ReadingProgress.EMPTY_LOCATOR)
+
     @Query("DELETE FROM reading_progress WHERE book_url = :bookUrl")
     abstract suspend fun forget(bookUrl: String)
 
@@ -265,6 +275,9 @@ abstract class ReadingProgressDao {
             coverage = NULL,
             updated_at = :now,
             local_revision = local_revision + 1,
+            last_move_revision = CASE
+                WHEN locator_json = :comparisonLocator AND total_progression IS :progression
+                THEN COALESCE(last_move_revision, position_revision) ELSE NULL END,
             position_revision = position_revision + 1
         WHERE book_url = :bookUrl AND position_revision = :expectedRevision
             AND locator_json = :expectedLocator
@@ -277,6 +290,7 @@ abstract class ReadingProgressDao {
         locatorJson: String,
         progression: Double,
         now: Long,
+        comparisonLocator: String = matchingLocator(expectedLocator, locatorJson),
     ): Int
 
     @Query("SELECT * FROM reading_progress WHERE book_url = :bookUrl")
@@ -284,6 +298,21 @@ abstract class ReadingProgressDao {
 
     @Query("SELECT * FROM reading_progress")
     abstract suspend fun getAll(): List<ReadingProgress>
+
+    @Query(
+        """
+        SELECT p.book_url FROM reading_progress p
+        LEFT JOIN sync_peer_state s ON s.book_url = p.book_url AND s.peer_id = :peerId
+        WHERE p.local_revision > COALESCE(s.acked_revision, 0)
+           OR (p.status_revision > p.status_retired_revision AND p.status_revision > COALESCE(s.acked_status_revision, 0))
+           OR (p.total_progression IS NOT NULL AND p.peak_revision IS NOT NULL
+               AND p.peak_progression IS NOT NULL AND p.peak_at IS NOT NULL)
+        UNION
+        SELECT book_url FROM sync_peer_state
+        WHERE peer_id = :peerId AND (has_pending = 1 OR has_pending_status = 1)
+        """,
+    )
+    abstract suspend fun positionSyncCandidates(peerId: String): List<String>
 
     @Query("SELECT * FROM reading_progress ORDER BY book_url LIMIT 32")
     abstract suspend fun firstBackupPage(): List<ReadingProgress>
@@ -443,6 +472,9 @@ abstract class ReadingProgressDao {
                 (peak_progression IS NULL OR :progression > peak_progression)
                 THEN :peakCoverage ELSE peak_coverage END,
             local_revision = local_revision + 1,
+            last_move_revision = CASE
+                WHEN locator_json = :comparisonLocator AND total_progression IS :progression
+                THEN COALESCE(last_move_revision, position_revision) ELSE NULL END,
             position_revision = position_revision + 1
         WHERE book_url = :bookUrl
         """,
@@ -459,6 +491,7 @@ abstract class ReadingProgressDao {
         updatedAt: Long,
         readAt: Long,
         peakCoverage: String? = null,
+        comparisonLocator: String = locatorJson,
     ): Int
 
     @Query(
@@ -532,6 +565,7 @@ abstract class ReadingProgressDao {
         val updated =
             updateLocal(
                 bookUrl = bookUrl,
+                comparisonLocator = comparisonLocator(bookUrl, locatorJson, progression),
                 locatorJson = locatorJson,
                 progression = progression,
                 readingSecondsPerPosition = readingSecondsPerPosition,
@@ -695,6 +729,7 @@ abstract class ReadingProgressDao {
         val applied =
             applyPullIfUnchanged(
                 bookUrl = bookUrl,
+                comparisonLocator = comparisonLocator(bookUrl, locatorJson, progression),
                 expectedRevision = expectedRevision,
                 progression = progression,
                 status = status,
@@ -720,10 +755,14 @@ abstract class ReadingProgressDao {
             synced_at = :now,
             remote_updated_at = :remoteUpdatedAt,
             agreed_progression = :progression,
+            agreed_locator_json = :locatorJson,
             agreed_status = :status,
             agreed_account = :account,
             owner_account = :account,
             local_revision = local_revision + 1,
+            last_move_revision = CASE
+                WHEN locator_json = :comparisonLocator AND total_progression IS :progression
+                THEN COALESCE(last_move_revision, position_revision) ELSE NULL END,
             position_revision = position_revision + 1,
             acked_revision = local_revision + 1
         WHERE book_url = :bookUrl AND local_revision = :expectedRevision
@@ -739,6 +778,7 @@ abstract class ReadingProgressDao {
         now: Long,
         readAt: Long,
         locatorJson: String?,
+        comparisonLocator: String,
     ): Int
 
     /**
@@ -759,8 +799,9 @@ abstract class ReadingProgressDao {
         status: String,
         account: String,
         now: Long,
+        locatorJson: String? = null,
     ) {
-        setBaseline(bookUrl, progression, status, account, now)
+        setBaseline(bookUrl, progression, status, account, now, locatorJson)
         ackRevision(bookUrl, sentRevision)
         clearPending(bookUrl)
     }
@@ -769,6 +810,7 @@ abstract class ReadingProgressDao {
         """
         UPDATE reading_progress SET
             agreed_progression = :progression,
+            agreed_locator_json = :locatorJson,
             agreed_status = :status,
             agreed_account = :account,
             owner_account = :account,
@@ -782,6 +824,7 @@ abstract class ReadingProgressDao {
         status: String,
         account: String,
         now: Long,
+        locatorJson: String? = null,
     )
 
     /**
@@ -815,8 +858,9 @@ abstract class ReadingProgressDao {
         status: String,
         account: String,
         now: Long,
+        locatorJson: String? = null,
     ) {
-        setBaseline(bookUrl, progression, status, account, now)
+        setBaseline(bookUrl, progression, status, account, now, locatorJson)
         // Only the revision that was actually compared can be called
         // settled. A page turned since then was never weighed against
         // the server, so the row stays dirty and is sent next time.
@@ -1009,6 +1053,7 @@ abstract class ReadingProgressDao {
         startIfMissing(bookUrl, now)
         return applyPeerPullIfUnchanged(
             bookUrl = bookUrl,
+            comparisonLocator = comparisonLocator(bookUrl, locatorJson, progression),
             expectedRevision = expectedRevision,
             progression = progression,
             status = status,
@@ -1046,6 +1091,9 @@ abstract class ReadingProgressDao {
             synced_at = :now,
             remote_updated_at = :remoteUpdatedAt,
             local_revision = local_revision + 1,
+            last_move_revision = CASE
+                WHEN locator_json = :comparisonLocator AND total_progression IS :progression
+                THEN COALESCE(last_move_revision, position_revision) ELSE NULL END,
             position_revision = position_revision + 1
         WHERE book_url = :bookUrl AND local_revision = :expectedRevision
         """,
@@ -1060,6 +1108,7 @@ abstract class ReadingProgressDao {
         locatorJson: String?,
         remoteUpdatedAt: Long?,
         coverage: String?,
+        comparisonLocator: String,
     ): Int
 
     /**
@@ -1111,6 +1160,10 @@ abstract class ReadingProgressDao {
             status_revision = status_revision + 1,
             locator_json = CASE WHEN :resetPosition THEN '{}' ELSE locator_json END,
             total_progression = CASE WHEN :resetPosition THEN 0.0 ELSE total_progression END,
+            last_move_revision = CASE
+                WHEN NOT :resetPosition THEN last_move_revision
+                WHEN locator_json = :comparisonLocator AND total_progression IS 0.0 THEN COALESCE(last_move_revision, position_revision)
+                ELSE NULL END,
             position_revision = position_revision + CASE WHEN :resetPosition THEN 1 ELSE 0 END,
             unread_reset_revision = CASE
                 WHEN :resetPosition THEN local_revision + 1
@@ -1130,6 +1183,7 @@ abstract class ReadingProgressDao {
         now: Long,
         resetPosition: Boolean,
         keepUnreadReset: Boolean,
+        comparisonLocator: String = ReadingProgress.EMPTY_LOCATOR,
     ): Int
 
     @Query(
@@ -1167,6 +1221,7 @@ abstract class ReadingProgressDao {
         val updated =
             updateFinishedOverride(
                 bookUrl = bookUrl,
+                comparisonLocator = if (resetPosition) comparisonLocator(bookUrl, null, 0.0) else ReadingProgress.EMPTY_LOCATOR,
                 override = override,
                 status = status,
                 now = now,
@@ -1309,7 +1364,7 @@ abstract class ReadingProgressDao {
     @Query(
         """
         UPDATE reading_progress SET
-            agreed_progression = NULL, agreed_status = NULL, agreed_account = NULL,
+            agreed_locator_json = NULL, agreed_progression = NULL, agreed_status = NULL, agreed_account = NULL,
             pending_progression = NULL, pending_locator_json = NULL, pending_status = NULL,
             pending_updated_at = NULL, pending_account = NULL,
             synced_at = NULL,
@@ -1396,3 +1451,8 @@ internal fun readAtFor(
     remoteUpdatedAt: Long?,
     now: Long,
 ): Long = remoteUpdatedAt?.takeIf { it > 0 }?.coerceAtMost(now) ?: now
+
+private fun matchingLocator(stored: String?, incoming: String): String =
+    if (stored != null && stored != incoming &&
+        CanonicalJson.canonicalizeJsonString(stored) == CanonicalJson.canonicalizeJsonString(incoming)
+    ) stored else incoming

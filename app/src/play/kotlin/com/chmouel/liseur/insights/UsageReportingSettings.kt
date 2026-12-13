@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun UsageReportingSettings() {
-    val reporting = (LocalContext.current.applicationContext as LiseurApplication).container.usageReporting
+    val reporting = (LocalContext.current.applicationContext as? LiseurApplication)?.container?.usageReporting ?: return
     val enabled by reporting.enabled.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current

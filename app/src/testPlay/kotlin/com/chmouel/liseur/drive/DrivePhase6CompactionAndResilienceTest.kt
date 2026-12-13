@@ -966,9 +966,17 @@ class DrivePhase6CompactionAndResilienceTest {
 
     @Test
     fun `clock skew preserves intentional backward move and furthest-position reset drops stale peaks`() = runTest {
+        verifyClockSkewReread(3_600_000L)
+    }
+
+    @Test
+    fun `a clamped read time on the receiving device preserves the publishers reread`() = runTest {
+        verifyClockSkewReread(-3_600_000L)
+    }
+
+    private suspend fun verifyClockSkewReread(clockOffset: Long) {
         val clockA = AtomicLong(1_745_700_000_000L)
-        // Device B's wall clock is skewed +1 hour ahead of A!
-        val clockB = AtomicLong(1_745_703_600_000L)
+        val clockB = AtomicLong(clockA.get() + clockOffset)
         val devA = createDevice(deviceId = "dev-a", clock = { clockA.getAndIncrement() })
         val devB = createDevice(deviceId = "dev-b", clock = { clockB.getAndIncrement() })
         devA.connect()
@@ -1006,7 +1014,7 @@ class DrivePhase6CompactionAndResilienceTest {
             devB.liseurDb.furthestPositionDao().forWork(DriveLibrarySync.accountPeerId(PERM_ID), "isbn:9780060850524").size,
         )
 
-        // 2. Device A intentionally moves BACKWARD from agreed 50% -> 20% while B (with +1h skewed clock) is untouched.
+        // 2. Device A intentionally moves BACKWARD from agreed 50% -> 20% while B is untouched.
         devA.liseurDb.readingProgressDao().upsert(
             devA.liseurDb.readingProgressDao().get(bookA.url)!!.copy(
                 locatorJson = """{"href":"ch02.xhtml","locations":{"totalProgression":0.2}}""",
@@ -1017,10 +1025,24 @@ class DrivePhase6CompactionAndResilienceTest {
                 positionRevision = 2L,
             ),
         )
+        // B previously agreed at 30%. Its newer echo still identifies A's published 50%.
+        devA.liseurDb.syncPeerStateDao().settle(
+            bookUrl = bookA.url,
+            peerId = "${DriveLibrarySync.accountPeerId(PERM_ID)}/dev-b",
+            ackedRevision = 0,
+            progression = 0.3,
+            status = ReadingStatus.READING.wireName,
+            now = clockA.get(),
+        )
+        // A retry starts with an unpublished outgoing head and B's echo still pending.
+        val pending = devA.driveSync.positionSync.collectDirtyRecords(PERM_ID, "dev-a") {
+            devA.changeEngine.nextHlc(PERM_ID)
+        }
+        assertTrue(pending.records.any { it.d == DriveWireCodec.DOMAIN_POSITION })
         assertEquals(SyncOutcome.Success, devA.changeEngine.sync().outcome)
         assertEquals(SyncOutcome.Success, devB.changeEngine.sync().outcome)
 
-        // B MUST pull the intentional backward move to 20% despite B's skewed future clock!
+        // B MUST pull the intentional backward move to 20% despite B's skewed clock.
         assertEquals(0.2, devB.liseurDb.readingProgressDao().get(stubB)!!.totalProgression!!, 0.0001)
 
         // 3. Device A triggers explicit furthest-position reset -> deletes peaks <= floor on B!
@@ -1092,6 +1114,145 @@ class DrivePhase6CompactionAndResilienceTest {
         val afterFresh = devB.liseurDb.furthestPositionDao().forWork(DriveLibrarySync.accountPeerId(PERM_ID), "isbn:9780060850524")
         assertEquals(1, afterFresh.size)
         assertEquals(0.35, afterFresh.single().progression, 0.0001)
+    }
+
+    @Test
+    fun `a compacted reread carries the position the offline publisher last sent`() = runTest {
+        verifyCompactedHandoff(interruptPublication = false)
+    }
+
+    @Test
+    fun `competing moves after an interrupted handoff use the newer writer agreement`() = runTest {
+        verifyCompactedHandoff(interruptPublication = true)
+    }
+
+    private suspend fun verifyCompactedHandoff(interruptPublication: Boolean) {
+        val a = createDevice(deviceId = "dev-a")
+        val b = createDevice(deviceId = "dev-b", compactionDeltaThreshold = 1)
+        a.connect()
+        b.connect()
+        val book = seedBook(a, "reread.epub", "9780060850524", "Brave New World", "Aldous Huxley")
+        val stub = "drive:isbn:9780060850524"
+        suspend fun read(device: Phase6Device, url: String, progression: Double) {
+            val dao = device.liseurDb.readingProgressDao()
+            val old = dao.get(url) ?: ReadingProgress(bookUrl = url, locatorJson = "{}", totalProgression = null, updatedAt = 0)
+            dao.upsert(old.copy(
+                locatorJson = """{"href":"chapter.xhtml","locations":{"totalProgression":$progression}}""",
+                totalProgression = progression,
+                localRevision = old.localRevision + 1,
+                positionRevision = old.localRevision + 1,
+                lastMoveRevision = null,
+                updatedAt = old.updatedAt + 1,
+                readAt = old.updatedAt + 1,
+                status = ReadingStatus.READING.wireName,
+            ))
+        }
+
+        read(a, book.url, 0.3)
+        assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+        assertEquals(SyncOutcome.Success, b.changeEngine.sync().outcome)
+        assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+        read(a, book.url, 0.7)
+        assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+        val progressB = b.liseurDb.readingProgressDao()
+        progressB.openBooks.enter(stub)
+        try {
+            assertEquals(SyncOutcome.Success, b.changeEngine.sync().outcome)
+            assertEquals(0.3, progressB.get(stub)!!.totalProgression!!, 0.0001)
+            assertEquals(
+                ResolveOutcome.Done,
+                b.driveSync.positionSync.takeRemotePosition(
+                    stub, progressB.get(stub)!!.localRevision,
+                    expectedAccountKey = "${DriveLibrarySync.accountPeerId(PERM_ID)}/dev-a",
+                ),
+            )
+        } finally {
+            progressB.openBooks.leave(stub)
+        }
+        assertEquals(0.7, progressB.get(stub)!!.totalProgression!!, 0.0001)
+        // A third reader agrees at the same place before B's next publication.
+        val c = createDevice(deviceId = "dev-c")
+        c.connect()
+        assertEquals(SyncOutcome.Success, c.changeEngine.sync().outcome)
+        assertEquals(SyncOutcome.Success, b.changeEngine.sync().outcome)
+        val agreements = b.liseurDb.syncPeerStateDao().drivePositionAgreements(stub, DriveLibrarySync.accountPeerId(PERM_ID))
+        assertEquals(setOf("dev-a", "dev-c"), agreements.map { it.writer }.toSet())
+        val progressA = a.liseurDb.readingProgressDao()
+        val previous = progressA.get(book.url)!!
+        progressA.upsert(previous.copy(
+            updatedAt = previous.updatedAt + 1,
+            localRevision = previous.localRevision + 1,
+            statusRevision = previous.localRevision + 1,
+        ))
+        progressA.recordLocal(
+            bookUrl = book.url, locatorJson = """{"locations":{"totalProgression":0.70},"href":"chapter.xhtml"}""",
+            progression = previous.totalProgression,
+            readingSecondsPerPosition = null, readingPaceSamples = null, readingPaceElapsedMs = null,
+            readingPaceEvidence = null, status = previous.status, updatedAt = previous.updatedAt + 2,
+        )
+        val checkpoint = progressA.get(book.url)!!
+        assertTrue(checkpoint.positionRevision > previous.positionRevision)
+        assertEquals(previous.positionRevision, checkpoint.lastMoveRevision)
+        server.hideOtherDeviceDeltasFor("dev-a")
+        assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+        server.unhideAll()
+        read(b, stub, 0.2)
+        val compacted = b.changeEngine.sync()
+        assertTrue(compacted.compacted)
+        assertTrue(compacted.prunedDeltaCount > 0)
+        if (interruptPublication) {
+            // Apply the position from B's snapshot and interrupt before A's outbound phase.
+            val head = b.driveDb.recordStates().get(PERM_ID, DriveWireCodec.DOMAIN_POSITION, "isbn:9780060850524/dev-b")!!
+            val remote = DriveWireRecord(
+                d = head.domain, k = head.recordKey, op = head.versionOp, hlc = head.lastHlc,
+                fp = head.versionFp, body = JSONObject(head.bodyJson!!),
+            )
+            a.driveSync.positionSync.applyRemotePosition(PERM_ID, "dev-a", remote, "dev-b", 3)
+            assertEquals(0.2, progressA.get(book.url)!!.totalProgression!!, 0.0001)
+            read(a, book.url, 0.7)
+            read(b, stub, 0.4)
+            assertEquals(SyncOutcome.Success, b.changeEngine.sync().outcome)
+            assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+            assertEquals(0.7, progressA.get(book.url)!!.totalProgression!!, 0.0001)
+        } else {
+            assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+            assertEquals(0.2, progressA.get(book.url)!!.totalProgression!!, 0.0001)
+
+            // Both readers independently revisit the same anchor. Only B sees their agreement.
+            assertEquals(SyncOutcome.Success, b.changeEngine.sync().outcome)
+            val key = "isbn:9780060850524/dev-a"
+            val states = a.driveDb.recordStates()
+            val oldPublished = states.get(PERM_ID, DriveWireCodec.DOMAIN_POSITION, key)!!
+            read(a, book.url, 0.7)
+            read(b, stub, 0.7)
+            assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+
+            // Restore the durable state between uploading A's batch and acknowledging it locally.
+            val uploaded = a.driveDb.outbox().forAccount(PERM_ID).maxBy { it.seq }
+            a.driveDb.outbox().upsert(uploaded.copy(state = DriveOutbox.STATE_UPLOADED))
+            val current = states.get(PERM_ID, DriveWireCodec.DOMAIN_POSITION, key)!!
+            states.upsert(current.copy(publishedFp = oldPublished.publishedFp, publishedPositionJson = oldPublished.publishedPositionJson))
+
+            assertEquals(SyncOutcome.Success, b.changeEngine.sync().outcome)
+            read(b, stub, 0.2)
+            assertTrue(b.changeEngine.sync().compacted)
+            assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+            assertEquals(0.2, progressA.get(book.url)!!.totalProgression!!, 0.0001)
+
+            // A publishes its return to 30% before seeing B's independent reread from 70% to 20%.
+            read(a, book.url, 0.7)
+            assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+            assertEquals(SyncOutcome.Success, b.changeEngine.sync().outcome)
+            read(b, stub, 0.2)
+            read(a, book.url, 0.3)
+            server.hideOtherDeviceDeltasFor("dev-a")
+            assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+            server.hideOtherDeviceDeltasFor("dev-b")
+            assertEquals(SyncOutcome.Success, b.changeEngine.sync().outcome)
+            server.unhideAll()
+            assertEquals(SyncOutcome.Success, a.changeEngine.sync().outcome)
+            assertEquals(0.3, progressA.get(book.url)!!.totalProgression!!, 0.0001)
+        }
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.chmouel.liseur.reader
 
+import androidx.compose.ui.graphics.toArgb
 import com.chmouel.liseur.data.settings.ColumnMode
 import com.chmouel.liseur.data.settings.ReaderFontWeight
 import com.chmouel.liseur.data.settings.ReaderPrefs
@@ -136,6 +137,50 @@ class ReaderPreferencesMapperTest {
         assertEquals(Theme.DARK, dark.theme)
         assertEquals(Theme.DARK, black.theme)
         assertNotEquals(dark.backgroundColor, black.backgroundColor)
+    }
+
+    @Test
+    fun `new ReadEra presets map to Readium themes with exact colours`() {
+        val expectations = listOf(
+            ReaderTheme.DAY to Theme.LIGHT,
+            ReaderTheme.WARM_PAPER to Theme.LIGHT,
+            ReaderTheme.SAGE to Theme.LIGHT,
+            ReaderTheme.PARCHMENT to Theme.SEPIA,
+            ReaderTheme.SAND to Theme.SEPIA,
+            ReaderTheme.TWILIGHT to Theme.DARK,
+            ReaderTheme.CONSOLE to Theme.DARK,
+            ReaderTheme.MIDNIGHT to Theme.DARK,
+            ReaderTheme.NOCTURNE to Theme.DARK,
+        )
+        for ((preset, expectedTheme) in expectations) {
+            val prefs = ReaderPrefs().toEpubPreferences(preset)
+            assertEquals("theme of $preset", expectedTheme, prefs.theme)
+            assertEquals(
+                "backgroundColor of $preset",
+                org.readium.r2.navigator.preferences.Color(preset.background.toArgb()),
+                prefs.backgroundColor,
+            )
+            assertEquals(
+                "textColor of $preset",
+                org.readium.r2.navigator.preferences.Color(preset.foreground.toArgb()),
+                prefs.textColor,
+            )
+        }
+    }
+
+    @Test
+    fun `a custom theme maps to Readium light or dark with its exact colours`() {
+        val solarized = ReaderTheme.Custom(0x002B36, 0xA8B5B5)
+        val darkPrefs = ReaderPrefs().toEpubPreferences(solarized)
+        assertEquals(Theme.DARK, darkPrefs.theme)
+        assertEquals(org.readium.r2.navigator.preferences.Color(0xFF002B36.toInt()), darkPrefs.backgroundColor)
+        assertEquals(org.readium.r2.navigator.preferences.Color(0xFFA8B5B5.toInt()), darkPrefs.textColor)
+
+        val gruvboxLight = ReaderTheme.Custom(0xFBF1C7, 0x3C3836)
+        val lightPrefs = ReaderPrefs().toEpubPreferences(gruvboxLight)
+        assertEquals(Theme.LIGHT, lightPrefs.theme)
+        assertEquals(org.readium.r2.navigator.preferences.Color(0xFFFBF1C7.toInt()), lightPrefs.backgroundColor)
+        assertEquals(org.readium.r2.navigator.preferences.Color(0xFF3C3836.toInt()), lightPrefs.textColor)
     }
 
     /** What a book's stylesheet says about a set of preferences. */

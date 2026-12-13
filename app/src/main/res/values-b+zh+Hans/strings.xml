@@ -65,9 +65,6 @@
     <plurals name="server_sync_pushed">
         <item quantity="other">上次同步：发送了 %1$d 条阅读位置</item>
     </plurals>
-    <plurals name="server_sync_unresolved">
-        <item quantity="other">%1$d 本书等待您选择阅读位置。打开时会询问您。</item>
-    </plurals>
     <plurals name="server_sync_stranded">
         <item quantity="other">%1$d 本书的阅读记录来自另一个登录账号。该位置保留在本机，不会上传。</item>
     </plurals>
@@ -620,6 +617,12 @@
     <string name="colour_pink">粉色</string>
     <string name="colour_purple">紫色</string>
     <string name="colour_orange">橙色</string>
+    <string name="selection_extend">扩展选区</string>
+    <string name="selection_hold_other_end">长按另一端的词</string>
+    <string name="selection_return_to_start">返回选区起点</string>
+    <string name="selection_cancel">取消选择</string>
+    <string name="selection_section_changed">已到章节边界，选择已结束。</string>
+    <string name="selection_extended">选区已扩展</string>
     <string name="annotation_note">批注</string>
     <string name="annotation_note_title">批注</string>
     <string name="annotation_note_hint">这句话让您想到了什么？</string>
@@ -707,6 +710,15 @@
     <string name="remove_from_library">从书库移除</string>
     <string name="book_actions_book_section">图书</string>
     <string name="book_actions_manage">管理图书</string>
+    <string name="book_actions_manage_export">导出</string>
+    <string name="book_actions_manage_device">此设备上</string>
+    <string name="book_actions_share_epub">分享 EPUB</string>
+    <string name="book_actions_share_epub_summary">发送到其他应用</string>
+    <string name="book_actions_save_copy">保存副本</string>
+    <string name="book_actions_save_copy_summary">选择文件夹和文件名</string>
+    <string name="book_file_share_failed">无法分享 EPUB。</string>
+    <string name="book_file_save_failed">无法保存 EPUB。</string>
+    <string name="book_file_saved">EPUB 已保存。</string>
     <string name="book_actions_manage_server">服务器</string>
     <string name="remove_from_library_warning">“%1$s”将从您的书库移除。文件仍保留在本设备上。您可以从“设置 → 隐藏的图书”中重新添加。</string>
     <string name="book_hidden">“%1$s”已从书库移除。</string>
@@ -761,10 +773,15 @@
     <string name="reader_size_decrease">减小字号</string>
     <string name="reader_size_increase">增大字号</string>
     <string name="reader_brightness">亮度</string>
+    <string name="reader_brightness_dark">亮度 · 深色</string>
+    <string name="reader_brightness_night">亮度 · 夜间</string>
+    <string name="reader_brightness_status_system">系统</string>
+    <string name="reader_brightness_extra_dim">极暗</string>
     <string name="reader_brightness_decrease">降低亮度</string>
     <string name="reader_brightness_increase">提高亮度</string>
     <string name="reader_brightness_system">跟随系统亮度</string>
     <string name="reader_brightness_level">亮度 %1$d%%</string>
+    <string name="reader_brightness_level_extra_dim">亮度 %1$d%%，极暗</string>
     <string name="reader_brightness_edge">沿页面的这一侧边缘上下滑动即可调节亮度。</string>
     <string name="brightness_edge_off">关闭</string>
     <string name="brightness_edge_left">左侧</string>
@@ -840,11 +857,54 @@
     <string name="reader_theme_auto_detail">“自动”会跟随应用主题：应用为深色时页面为深色，否则为浅色。</string>
     <string name="reader_theme_light">浅色</string>
     <string name="reader_theme_sepia">米黄</string>
+    <string name="reader_theme_day">日间</string>
+    <string name="reader_theme_warm_paper">暖色纸张</string>
+    <string name="reader_theme_parchment">羊皮纸</string>
+    <string name="reader_theme_sand">沙色</string>
+    <string name="reader_theme_sage">鼠尾草绿</string>
     <string name="reader_theme_dark">深色</string>
     <string name="reader_theme_black">纯黑</string>
     <string name="reader_theme_amber">琥珀</string>
     <string name="reader_theme_night_red">夜间红</string>
     <string name="reader_theme_charcoal">炭灰</string>
+    <string name="reader_theme_twilight">暮光</string>
+    <string name="reader_theme_console">终端</string>
+    <string name="reader_theme_midnight">午夜</string>
+    <string name="reader_theme_nocturne">夜曲</string>
+    <string name="reader_theme_auto_short">自动</string>
+    <string name="reader_theme_quick_night">夜间</string>
+    <string name="reader_theme_custom">自定义</string>
+    <string name="reader_theme_custom_short">自定义</string>
+    <string name="reader_theme_custom_title">自定义主题</string>
+    <string name="reader_theme_custom_edit">编辑</string>
+    <string name="reader_theme_custom_summary">%1$s 于 %2$s</string>
+    <string name="reader_theme_custom_text">文字</string>
+    <string name="reader_theme_custom_page">页面</string>
+    <string name="reader_theme_custom_swap">交换文字与页面颜色</string>
+    <string name="reader_theme_custom_contrast_aaa">%1$.1f:1 · AAA</string>
+    <string name="reader_theme_custom_contrast_aa">%1$.1f:1 · AA</string>
+    <string name="reader_theme_custom_contrast_low">%1$.1f:1 · 低对比度</string>
+    <string name="reader_theme_custom_apply">应用</string>
+    <string name="reader_theme_follow_system">跟随应用主题</string>
+    <string name="reader_theme_auto_night">自动夜间模式</string>
+    <string name="reader_theme_auto_night_detail">阅读主题将在深色与浅色主题之间自动切换</string>
+    <string name="reader_theme_auto_night_start">开始</string>
+    <string name="reader_theme_auto_night_end">结束</string>
+    <string name="reader_theme_auto_night_summary">自动夜间模式 · %1$s–%2$s</string>
+    <string name="reader_theme_follow_system_summary">跟随应用 · %1$s / %2$s</string>
+    <string name="reader_theme_section_light">浅色主题</string>
+    <string name="reader_theme_section_dark">深色主题</string>
+    <string name="reader_theme_section_custom_colors">自定义颜色</string>
+    <string name="reader_theme_custom_colors_button">自定义页面与文字十六进制色值…</string>
+    <string name="reader_theme_section_accent">强调色</string>
+    <string name="reader_theme_use_custom_accent">使用自定义强调色</string>
+    <string name="reader_theme_accent_hex">强调色十六进制值</string>
+    <string name="reader_theme_section_night_reading">夜间阅读</string>
+    <string name="reader_theme_dim_images">在深色模式下调暗插图</string>
+    <string name="reader_theme_dim_images_detail">使用深色或夜间主题时，降低明亮图片和图表的亮度</string>
+    <string name="reader_theme_color_wheel">色轮</string>
+    <string name="reader_theme_color_brightness">亮度</string>
+    <string name="reader_theme_ok">确定</string>
     <string name="reader_low_light">弱光</string>
     <string name="reader_low_light_hint">暖色页面，蓝光更少，适合夜间阅读。</string>
     <string name="reader_low_light_sample">灯光微弱，书页在安静的房间里柔和地发着光。</string>
@@ -866,6 +926,24 @@
     <string name="reader_typography_own_on">字体、字号、行距和边距仅跟随这本书。对齐、断字、字重以及字距、词距和段距则与所有图书共用。</string>
     <string name="reader_typography_own_off">字体、字号、行距和边距与所有图书共用。</string>
     <string name="reader_advanced">高级</string>
+    <string name="reader_advanced_tab_typography">排版</string>
+    <string name="reader_advanced_tab_layout">布局</string>
+    <string name="reader_advanced_tab_behaviour">行为</string>
+    <string name="reader_advanced_tab_book">本书</string>
+    <string name="reader_advanced_reset_section">重置</string>
+    <string name="reader_advanced_publisher_default">出版商默认</string>
+    <string name="reader_advanced_customised">已自定义</string>
+    <string name="reader_advanced_fine_spacing">精细间距与断字</string>
+    <string name="reader_advanced_overrides_active">已启用 %1$d 项</string>
+    <string name="reader_advanced_layout_scrolled">连续滚动</string>
+    <string name="reader_advanced_layout_paged">分页</string>
+    <string name="reader_advanced_footer_slot_left">左侧</string>
+    <string name="reader_advanced_footer_slot_centre">居中</string>
+    <string name="reader_advanced_footer_slot_right">右侧</string>
+    <string name="reader_advanced_footer_hidden">页脚已隐藏</string>
+    <string name="reader_advanced_footer_chapter_sample">第四章</string>
+    <string name="reader_spacing_decrease">减小%1$s</string>
+    <string name="reader_spacing_increase">增大%1$s</string>
     <string name="reader_auto_scroll">自动滚动页面</string>
     <string name="reader_auto_scroll_detail">页面会自动向前滚动，屏幕保持常亮。触碰页面即可停止，也可以使用底部的控件暂停、调整速度或停止。</string>
     <string name="reader_auto_scroll_speed">滚动速度</string>
@@ -1036,9 +1114,6 @@
     <string name="server_row_re_pair" formatted="true">%1$s · 重新登录以同步</string>
     <string name="server_row_local_network" formatted="true">%1$s · 需要本地网络访问权限</string>
     <string name="server_row_sync_failed" formatted="true">%1$s · 无法同步阅读进度</string>
-    <plurals name="server_row_needs_review">
-        <item quantity="other">%1$s · %2$d 本书需要确认</item>
-    </plurals>
     <string name="settings_search">搜索设置</string>
     <string name="settings_search_prompt">输入设置名称或说明中的词语。</string>
     <string name="settings_search_no_results">没有与“%1$s”匹配的设置。</string>
@@ -1339,7 +1414,6 @@
     <string name="reader_menu_scroll_mode">滚动模式</string>
     <string name="reader_menu_auto_scroll">自动滚动</string>
     <string name="reader_menu_translate">翻译</string>
-    <string name="reader_menu_whole_book">整本书</string>
     <string name="reader_menu_read_aloud">朗读</string>
     <string name="reader_menu_sync">同步</string>
     <string name="reader_menu_book_info">书籍信息</string>
@@ -1885,7 +1959,7 @@
         <item quantity="other">要将 %1$d 章的文本发送到 %2$s 进行回顾吗？</item>
     </plurals>
     <string name="whole_book_title">整本书翻译</string>
-    <string name="whole_book_none">长按书籍封面并选择“翻译”，即可准备离线阅读。</string>
+    <string name="whole_book_none">长按书籍封面并选择%1$s → %2$s，即可准备离线阅读。</string>
     <string name="whole_book_scanning">正在本地检查书籍。检查期间不会发送书籍文本。</string>
     <string name="whole_book_opening">正在打开并验证书籍…</string>
     <string name="whole_book_validating">正在检查书籍章节…</string>
@@ -2304,6 +2378,7 @@
     <string name="vocabulary_note_help">例句、联想或记忆提示。</string>
     <string name="vocabulary_discard_changes">对此卡片的更改将丢失。</string>
     <string name="book_metadata_edit_title">编辑书籍信息</string>
+    <string name="book_metadata_edit_scope_note">更改仅在 Liseur 中生效。分享和保存的 EPUB 文件会保留原始元数据。</string>
     <string name="book_metadata_cover_label">封面</string>
     <string name="book_metadata_choose_cover">选择封面</string>
     <string name="book_metadata_remove_cover">移除封面</string>
@@ -2317,4 +2392,25 @@
     <string name="book_metadata_no_series">无</string>
     <string name="evaluation_review_public">书评</string>
     <string name="view_cover">查看封面</string>
+    <string name="companion_as_of">截至%1$s</string>
+    <string name="focus_reading_title">专注阅读</string>
+    <string name="focus_reading_menu_detail">逐句阅读</string>
+    <string name="focus_reading_enable">开启专注阅读</string>
+    <string name="focus_reading_disable">关闭专注阅读</string>
+    <string name="focus_reading_enable_audio">开启语音朗读</string>
+    <string name="focus_reading_mute_audio">切换为静音阅读</string>
+    <string name="focus_reading_speed">阅读速度</string>
+    <string name="focus_reading_wpm_value">%1$d 词/分</string>
+    <string name="focus_reading_manual">手动</string>
+    <string name="focus_reading_auto">自动</string>
+    <string name="focus_reading_show_controls">显示控件</string>
+    <string name="focus_reading_hide_controls">隐藏控件</string>
+    <string name="spotify_resume">在 %1$s 中继续</string>
+    <string name="spotify_align">与 %1$s 对齐</string>
+    <string name="spotify_no_position">在 %1$s 中播放一个章节，暂停后再试。</string>
+    <string name="spotify_changed">进度已更改。请重新检查两处进度。</string>
+    <string name="spotify_failed">请在 %1$s 中检查进度。</string>
+    <string name="spotify_playing">已在当前的 %1$s 设备上开始播放。</string>
+    <string name="spotify_aligned">已对齐进度。</string>
+    <string name="spotify_align_confirm">将 EPUB 中的 %1$d%% 与 %4$s 中「%2$s」的 %3$s 对齐？</string>
 </resources>

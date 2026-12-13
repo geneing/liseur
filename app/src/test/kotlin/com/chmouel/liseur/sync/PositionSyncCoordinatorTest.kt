@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -32,6 +33,20 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PositionSyncCoordinatorTest {
+    @Test
+    fun `reports each sync outcome without letting reporting failures break sync`() = runTest {
+        val sync = FakeSync()
+        val observed = mutableListOf<SyncOutcome>()
+        val coordinator = PositionSyncCoordinator(sync, onOutcome = {
+            observed += it
+            throw IllegalStateException("reporting unavailable")
+        })
+        assertEquals(SyncOutcome.Success, coordinator.request(SyncScope.Full))
+        sync.outcome = SyncOutcome.Partial(SyncFailure.Offline)
+        assertEquals(sync.outcome, coordinator.request(SyncScope.Book("book")))
+        assertEquals(listOf(SyncOutcome.Success, sync.outcome), observed)
+    }
+
     @Test
     fun `stats refresh failure does not strand sync callers or prevent subsequent sync`() = runTest {
         val sync = FakeSync()
@@ -268,6 +283,8 @@ class PositionSyncCoordinatorTest {
         var outcome: SyncOutcome = SyncOutcome.Success
         var thrown: Throwable? = null
         var syncable = true
+        var automaticSyncSkipsBooks = false
+        var capabilityGate: CompletableDeferred<Unit>? = null
         var preview: PreviewOutcome = PreviewOutcome.NotSynced
         var conflict: SyncPreview? = null
         val resolved = mutableListOf<Pair<String, Boolean>>()
@@ -289,8 +306,19 @@ class PositionSyncCoordinatorTest {
             return syncAll(snapshot)
         }
 
+        override suspend fun syncManually(snapshot: SyncSnapshot?): SyncOutcome =
+            run(SyncScope.Manual)
+
+        override suspend fun automaticSyncMaySkipBooks(): Boolean {
+            capabilityGate?.await()
+            return automaticSyncSkipsBooks
+        }
+
         override suspend fun syncBook(bookUrl: String): SyncOutcome =
             run(SyncScope.Book(bookUrl))
+
+        override suspend fun syncBook(bookUrl: String, forceLookup: Boolean): SyncOutcome =
+            run(SyncScope.Book(bookUrl, forceLookup))
 
         private suspend fun run(scope: SyncScope): SyncOutcome {
             started += scope
@@ -473,6 +501,132 @@ class PositionSyncCoordinatorTest {
     }
 
     @Test
+    fun `a book request waits for its own lookup after an automatic run`() = runTest {
+        val sync = FakeSync()
+        sync.automaticSyncSkipsBooks = true
+        val gate = CompletableDeferred<Unit>()
+        sync.gate = gate
+        val coordinator = PositionSyncCoordinator(sync)
+
+        val full = async { coordinator.request(SyncScope.Full, requestedAt = 0) }
+        advanceUntilIdle()
+        val book = async { coordinator.request(SyncScope.Book("b"), requestedAt = 0) }
+        advanceUntilIdle()
+
+        gate.complete(Unit)
+        full.await()
+        book.await()
+        assertEquals(listOf(SyncScope.Full, SyncScope.Book("b")), sync.started)
+    }
+
+    @Test
+    fun `a book lookup still runs if the reader times out during another run's capability check`() = runTest {
+        val sync = FakeSync()
+        sync.automaticSyncSkipsBooks = true
+        val capabilityGate = CompletableDeferred<Unit>()
+        sync.capabilityGate = capabilityGate
+        val coordinator = PositionSyncCoordinator(sync)
+        val book = SyncScope.Book("b")
+
+        val full = async { coordinator.request(SyncScope.Full, requestedAt = 0) }
+        advanceUntilIdle()
+
+        assertNull(withTimeoutOrNull(2_500) { coordinator.request(book, requestedAt = 0) })
+        assertTrue(sync.started.isEmpty())
+
+        capabilityGate.complete(Unit)
+        full.await()
+        advanceUntilIdle()
+        assertEquals(listOf(SyncScope.Full, book), sync.started)
+    }
+
+    @Test
+    fun `a background send can join a queued fresh lookup for the same book`() = runTest {
+        val sync = FakeSync()
+        val gate = CompletableDeferred<Unit>()
+        sync.gate = gate
+        val coordinator = PositionSyncCoordinator(sync)
+        val earlier = SyncScope.Book("a")
+        val fresh = SyncScope.Book("b")
+
+        val running = async { coordinator.request(earlier, requestedAt = 0) }
+        advanceUntilIdle()
+        val waiting = async { coordinator.request(fresh, requestedAt = 0) }
+        advanceUntilIdle()
+        val background = async { coordinator.request(fresh.copy(forceLookup = false), requestedAt = 0) }
+        advanceUntilIdle()
+
+        gate.complete(Unit)
+        running.await()
+        waiting.await()
+        background.await()
+        assertEquals(listOf(earlier, fresh), sync.started)
+    }
+
+    @Test
+    fun `a fresh book request upgrades a queued background send`() = runTest {
+        val sync = FakeSync()
+        sync.automaticSyncSkipsBooks = true
+        val gate = CompletableDeferred<Unit>()
+        sync.gate = gate
+        val coordinator = PositionSyncCoordinator(sync)
+        val earlier = SyncScope.Book("a")
+        val fresh = SyncScope.Book("b")
+
+        val running = async { coordinator.request(earlier, requestedAt = 0) }
+        advanceUntilIdle()
+        val background = async { coordinator.request(fresh.copy(forceLookup = false), requestedAt = 0) }
+        advanceUntilIdle()
+        val waiting = async { coordinator.request(fresh, requestedAt = 0) }
+        advanceUntilIdle()
+
+        gate.complete(Unit)
+        assertEquals(SyncOutcome.Success, running.await())
+        assertEquals(SyncOutcome.Success, background.await())
+        assertEquals(SyncOutcome.Success, waiting.await())
+        assertEquals(listOf(earlier, fresh), sync.started)
+    }
+
+    @Test
+    fun `a fresh book request cannot join a cacheable lookup for the same book`() = runTest {
+        val sync = FakeSync()
+        sync.automaticSyncSkipsBooks = true
+        val gate = CompletableDeferred<Unit>()
+        sync.gate = gate
+        val coordinator = PositionSyncCoordinator(sync)
+        val background = SyncScope.Book("b", forceLookup = false)
+        val fresh = SyncScope.Book("b")
+
+        val running = async { coordinator.request(background, requestedAt = 0) }
+        advanceUntilIdle()
+        val waiting = async { coordinator.request(fresh, requestedAt = 0) }
+        advanceUntilIdle()
+
+        gate.complete(Unit)
+        running.await()
+        waiting.await()
+        assertEquals(listOf(background, fresh), sync.started)
+    }
+
+    @Test
+    fun `a manual request waits for a fresh lookup after an automatic run`() = runTest {
+        val sync = FakeSync()
+        val gate = CompletableDeferred<Unit>()
+        sync.gate = gate
+        val coordinator = PositionSyncCoordinator(sync)
+
+        val full = async { coordinator.request(SyncScope.Full, requestedAt = 0) }
+        advanceUntilIdle()
+        val manual = async { coordinator.request(SyncScope.Manual, requestedAt = 0) }
+        advanceUntilIdle()
+
+        gate.complete(Unit)
+        full.await()
+        manual.await()
+        assertEquals(listOf(SyncScope.Full, SyncScope.Manual), sync.started)
+    }
+
+    @Test
     fun `a different book does not settle for another book's run`() = runTest {
         val sync = FakeSync()
         val gate = CompletableDeferred<Unit>()
@@ -512,7 +666,8 @@ class PositionSyncCoordinatorTest {
         val gate = CompletableDeferred<Unit>()
         sync.gate = gate
         sync.thrown = IllegalStateException("boom")
-        val coordinator = PositionSyncCoordinator(sync)
+        val outcomes = mutableListOf<SyncOutcome?>()
+        val coordinator = PositionSyncCoordinator(sync, onRun = { { outcome -> outcomes += outcome } })
 
         val first = async { runCatching { coordinator.request(SyncScope.Full, requestedAt = 0) } }
         advanceUntilIdle()
@@ -523,6 +678,11 @@ class PositionSyncCoordinatorTest {
         assertTrue(first.await().isFailure)
         assertTrue(joined.await().isFailure)
         assertEquals(1, sync.started.size)
+        assertEquals(listOf(null), outcomes)
+        sync.thrown = null
+        sync.gate = null
+        assertEquals(SyncOutcome.Success, coordinator.request(SyncScope.Full, requestedAt = 0))
+        assertEquals(listOf(null, SyncOutcome.Success), outcomes)
     }
 
     @Test

@@ -62,6 +62,7 @@ import com.chmouel.liseur.data.library.LocalLibraryRepository
 import com.chmouel.liseur.data.library.shareLatest
 import com.chmouel.liseur.data.library.ReadingSessionManager
 import com.chmouel.liseur.data.settings.AppSettingsRepository
+import com.chmouel.liseur.data.settings.BrightnessSlot
 import com.chmouel.liseur.data.settings.DefinitionTarget
 import com.chmouel.liseur.data.settings.FooterField
 import com.chmouel.liseur.data.settings.FooterMode
@@ -135,6 +136,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.flow
@@ -143,6 +145,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -199,6 +203,7 @@ class ReaderViewModel(
     private val userFonts: UserFontRepository,
     sessionManager: ReadingSessionManager,
     private val requestBookSync: (String) -> Unit = {},
+    private val refreshSpotifyOnOpen: suspend (String) -> Unit = {},
     private val openBookHandles: OpenBookHandles = OpenBookHandles(),
     val usageReporting: com.chmouel.liseur.insights.UsageReporting? = null,
     val readAloud: ReadAloudFeature = ReadAloudFeature.None,
@@ -1550,6 +1555,7 @@ class ReaderViewModel(
             // or absent server delays the book by a moment at most, never
             // stops it opening.
             val syncFinished = withTimeoutOrNull(OPEN_SYNC_TIMEOUT_MS) {
+                if (openAt == null && !resumeListening) refreshSpotifyOnOpen(bookId)
                 runCatching { positionSync.request(SyncScope.Book(bookId)) }
             } != null
             val afterSync = progressDao.get(bookId)
@@ -1809,11 +1815,21 @@ class ReaderViewModel(
             (lastLocator ?: publication.readingOrder.firstOrNull()?.let { publication.locatorFromLink(it) })
                 ?.let { placeShown(it, false) }
             viewModelScope.launch {
+                readAloud.session
+                    .map { session ->
+                        val utterance = session?.takeIf { it.bookId == bookId && it.silent }?.utterance
+                        utterance?.let(positions::resolve)?.progression
+                    }
+                    .distinctUntilChanged()
+                    .filterNotNull()
+                    .collect(sessions::onPageTurned)
+            }
+            viewModelScope.launch {
                 // Listening is neither reading time nor reading pace, even
                 // with the reader in front: the page turn that ends it must
                 // not measure the distance listened from the page before.
                 readAloud.session
-                    .map { it?.bookId == bookId && it.playing }
+                    .map { session -> session?.let { it.bookId == bookId && it.playing && !it.silent } == true }
                     .distinctUntilChanged()
                     .collect { playing ->
                         if (playing) {
@@ -1837,11 +1853,26 @@ class ReaderViewModel(
      * the session saves.
      */
     fun startReadAloud(selection: Locator, reader: Intent, translation: SpeechTranslation? = null) {
+        val handle = prepareListeningStart(translation) ?: return
+        readAloud.start(handle, selection, reader, translation)
+        usageReporting?.capture(com.chmouel.liseur.insights.UsageEvent.READ_ALOUD_STARTED)
+    }
+
+    fun startFocusReading(selection: Locator, reader: Intent, translation: SpeechTranslation? = null) {
+        val handle = prepareListeningStart(translation) ?: return
+        readAloud.startSilent(handle, selection, reader, translation)
+    }
+
+    fun stepFocusReading(forward: Boolean) {
+        if (forward) readAloud.skipForward() else readAloud.skipBackward()
+    }
+
+    private fun prepareListeningStart(translation: SpeechTranslation?): OpenBookHandle? {
         val handle = bookHandle
         if (handle == null || bookOrbitOpening.choice != null || bookOrbitCatchUpApplying != null) {
             // The hold on the translation was handed over with the start.
             translation?.translations?.release()
-            return
+            return null
         }
         approximateOpening = null
         approximateCatchUp?.let { bookOrbitDeclinedPending = it }
@@ -1851,8 +1882,7 @@ class ReaderViewModel(
         bookOrbitDeclinedPending = null
         _catchUp.value = null
         handle.listeningSettles = ListeningSettlement(bookOrbitOpening.verifiedPull, declined)
-        readAloud.start(handle, selection, reader, translation)
-        usageReporting?.capture(com.chmouel.liseur.insights.UsageEvent.READ_ALOUD_STARTED)
+        return handle
     }
 
     private var pausedRestoreTried = false
@@ -2218,7 +2248,7 @@ class ReaderViewModel(
         viewModelScope.launch {
             try {
                 if (!positionPublisher.flush(bookId)) return@launch
-                val outcome = positionSync.preview(bookId)
+                val outcome = positionSync.preview(bookId, forceLookup = false)
                 if (!readerActive || readingGeneration != offeredGeneration) return@launch
                 val preview = (outcome as? PreviewOutcome.Ready)?.preview ?: return@launch
                 val there = preview.remote ?: return@launch
@@ -3348,6 +3378,8 @@ class ReaderViewModel(
         )
     }
 
+    private val bookTypographyMutex = Mutex()
+
     /**
      * Sends a typography change wherever this book's settings live: to
      * the book's own set when it has been set apart, to the shared ones
@@ -3359,8 +3391,10 @@ class ReaderViewModel(
         shared: suspend () -> Unit,
         own: (BookTypography) -> BookTypography,
     ) = viewModelScope.launch {
-        val current = typographyDao.get(bookId)
-        if (current == null) shared() else typographyDao.upsert(own(current))
+        bookTypographyMutex.withLock {
+            val current = typographyDao.get(bookId)
+            if (current == null) shared() else typographyDao.upsert(own(current))
+        }
     }
 
     /**
@@ -3370,10 +3404,12 @@ class ReaderViewModel(
      * nothing moves on screen at the moment you ask for it.
      */
     fun setTypographyIsOwn(own: Boolean) = viewModelScope.launch {
-        if (own) {
-            typographyDao.upsert(BookTypography.from(bookId, rawPrefs.value))
-        } else {
-            typographyDao.clear(bookId)
+        bookTypographyMutex.withLock {
+            if (own) {
+                typographyDao.upsert(BookTypography.from(bookId, rawPrefs.value))
+            } else {
+                typographyDao.clear(bookId)
+            }
         }
     }
 
@@ -3388,6 +3424,21 @@ class ReaderViewModel(
     )
 
     fun setTheme(theme: ReaderThemeChoice) = viewModelScope.launch { prefsRepo.setTheme(theme) }
+
+    fun setLightTheme(preset: com.chmouel.liseur.data.settings.ReaderTheme.Preset) =
+        viewModelScope.launch { prefsRepo.setLightTheme(preset) }
+
+    fun setDarkTheme(preset: com.chmouel.liseur.data.settings.ReaderTheme.Preset) =
+        viewModelScope.launch { prefsRepo.setDarkTheme(preset) }
+
+    fun setAutoNightMode(enabled: Boolean) =
+        viewModelScope.launch { prefsRepo.setAutoNightMode(enabled) }
+
+    fun setNightSchedule(startMinutes: Int, endMinutes: Int) =
+        viewModelScope.launch { prefsRepo.setNightSchedule(startMinutes, endMinutes) }
+
+    fun setCustomAccent(rgb: Int?) =
+        viewModelScope.launch { prefsRepo.setCustomAccent(rgb) }
 
     fun setLineHeight(value: Double?) = typography(
         shared = { prefsRepo.setLineHeight(value) },
@@ -3455,16 +3506,20 @@ class ReaderViewModel(
     fun setParagraphSpacing(value: Double?) =
         viewModelScope.launch { prefsRepo.setParagraphSpacing(value) }
 
-    fun setBrightness(value: Float?) = viewModelScope.launch { prefsRepo.setBrightness(value) }
+    fun setBrightness(slot: BrightnessSlot, value: Float?) =
+        viewModelScope.launch { prefsRepo.setBrightness(slot, value) }
 
     /**
      * Saves a brightness an edge swipe reached, and returns once it is
      * stored. The write belongs to the view model's scope, so the screen
      * going away in the middle of it does not take the value with it.
      */
-    suspend fun commitBrightness(value: Float) {
-        viewModelScope.async { prefsRepo.setBrightness(value) }.await()
+    suspend fun commitBrightness(slot: BrightnessSlot, value: Float) {
+        viewModelScope.async { prefsRepo.setBrightness(slot, value) }.await()
     }
+
+    fun setDimImagesInDark(enabled: Boolean) =
+        viewModelScope.launch { prefsRepo.setDimImagesInDark(enabled) }
 
     fun setPageTurnStyle(style: PageTurnStyle) =
         viewModelScope.launch { prefsRepo.setPageTurnStyle(style) }
@@ -3714,6 +3769,7 @@ class ReaderViewModel(
                     userFonts = container.userFonts,
                     sessionManager = container.readingSessions,
                     requestBookSync = container::requestBookSync,
+                    refreshSpotifyOnOpen = container.liseurSync::refreshSpotifyOnOpen,
                     openBookHandles = container.openBookHandles,
                     usageReporting = container.usageReporting,
                     readAloud = container.readAloud,

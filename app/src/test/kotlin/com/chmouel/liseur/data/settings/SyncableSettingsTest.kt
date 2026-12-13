@@ -102,6 +102,14 @@ class SyncableSettingsTest {
                 "reader.font",
                 "reader.font_size",
                 "reader.theme",
+                "reader.custom_theme",
+                "reader.light_theme",
+                "reader.dark_theme",
+                "reader.auto_night_mode",
+                "reader.night_start_minutes",
+                "reader.night_end_minutes",
+                "reader.custom_accent",
+                "reader.dim_images_in_dark",
                 "reader.line_height",
                 "reader.page_margins",
                 "reader.top_margin",
@@ -143,6 +151,9 @@ class SyncableSettingsTest {
             "app.volume_keys",
             "app.keep_screen_on",
             "reader.column_mode",
+            "reader.brightness",
+            "reader.dark_brightness",
+            "reader.night_brightness",
             "app.eink_mode",
             "app.color_eink",
             "app.dynamic_color",
@@ -230,6 +241,44 @@ class SyncableSettingsTest {
         assertEquals("1.5", registry.getValue("reader.font_size").read())
     }
 
+    @Test
+    fun `reader theme and custom swatch values round-trip independently`() = runTest {
+        val r = reader()
+        val registry = syncableSettings(app(), r).associateBy { it.key }
+        val theme = registry.getValue("reader.theme")
+        val custom = registry.getValue("reader.custom_theme")
+
+        assertTrue(theme.write("custom:002B36:A8B5B5"))
+        assertEquals("custom:002B36:A8B5B5", theme.read())
+        assertEquals(
+            "writing reader.theme should not overwrite an unset reader.custom_theme",
+            SETTING_UNSET,
+            custom.read(),
+        )
+
+        assertTrue(custom.write("002B36:A8B5B5"))
+        assertEquals("002B36:A8B5B5", custom.read())
+
+        assertTrue(theme.write("sepia"))
+        assertEquals("sepia", theme.read())
+        assertEquals(
+            "switching away from custom should keep the swatch",
+            "002B36:A8B5B5",
+            custom.read(),
+        )
+
+        assertTrue(custom.write("A8B5B5:002B36"))
+        assertEquals("A8B5B5:002B36", custom.read())
+        assertEquals(
+            "writing reader.custom_theme should not force reader.theme",
+            "sepia",
+            theme.read(),
+        )
+
+        assertTrue(custom.write(SETTING_UNSET))
+        assertEquals(SETTING_UNSET, custom.read())
+    }
+
     // -- Values that must be refused ---------------------------------------
 
     @Test
@@ -295,6 +344,34 @@ class SyncableSettingsTest {
             }
             assertEquals("${setting.key} changed despite refusing", before, setting.read())
         }
+    }
+
+    @Test
+    fun `malformed custom theme values are rejected`() = runTest {
+        val r = reader()
+        val registry = syncableSettings(app(), r).associateBy { it.key }
+        val theme = registry.getValue("reader.theme")
+        val custom = registry.getValue("reader.custom_theme")
+
+        assertTrue(theme.write("custom:002B36:A8B5B5"))
+        assertTrue(custom.write("002B36:A8B5B5"))
+
+        for (raw in listOf(
+            "custom:002B36",
+            "custom:002B36:FFF",
+            "custom:FF002B36:A8B5B5",
+            "custom:002B36:FFA8B5B5",
+            "custom:002B36:A8B5BG",
+            "custom:002b36:a8b5b5",
+        )) {
+            assertFalse(theme.write(raw))
+        }
+        for (raw in listOf("002B36", "002B36:FFF", "FF002B36:A8B5B5", "002B36:FFA8B5B5", "002B36:A8B5BG")) {
+            assertFalse(custom.write(raw))
+        }
+
+        assertEquals("custom:002B36:A8B5B5", theme.read())
+        assertEquals("002B36:A8B5B5", custom.read())
     }
 
     @Test
@@ -402,12 +479,17 @@ class SyncableSettingsTest {
     fun `every setting that relays out the page says so`() = runTest {
         val entries = syncableSettings(app(), reader()).associateBy { it.key }
 
-        // Typography is the obvious half, and the prefix carries it.
+        // Typography is the obvious half, and the prefix carries it,
+        // except for the saved custom swatch palette, which does not
+        // change the open book unless reader.theme also selects it.
+        val liveReaderKeys = setOf("reader.custom_theme", "reader.dim_images_in_dark")
         for ((key, entry) in entries) {
-            if (key.startsWith("reader.")) {
+            if (key.startsWith("reader.") && key !in liveReaderKeys) {
                 assertTrue("$key should be held back under an open book", entry.affectsOpenBook)
             }
         }
+        assertFalse(entries.getValue("reader.custom_theme").affectsOpenBook)
+        assertFalse(entries.getValue("reader.dim_images_in_dark").affectsOpenBook)
 
         // Scrolling is not typography and is not named like it, but
         // turning it on rebuilds the page under the reader all the same.
@@ -420,8 +502,84 @@ class SyncableSettingsTest {
         assertFalse(entries.getValue("app.lock_footer_on").affectsOpenBook)
     }
 
+    @Test
+    fun `light theme, dark theme, night schedule, and custom accent validate on sync`() = runTest {
+        val r = reader()
+        val registry = syncableSettings(app(), r).associateBy { it.key }
+
+        assertTrue(registry.getValue("reader.light_theme").write("warm_paper"))
+        assertEquals("warm_paper", registry.getValue("reader.light_theme").read())
+        assertFalse(registry.getValue("reader.light_theme").write("midnight"))
+        assertEquals("warm_paper", registry.getValue("reader.light_theme").read())
+
+        assertTrue(registry.getValue("reader.dark_theme").write("midnight"))
+        assertEquals("midnight", registry.getValue("reader.dark_theme").read())
+        assertFalse(registry.getValue("reader.dark_theme").write("warm_paper"))
+        assertEquals("midnight", registry.getValue("reader.dark_theme").read())
+
+        assertTrue(registry.getValue("reader.auto_night_mode").write("true"))
+        assertEquals("true", registry.getValue("reader.auto_night_mode").read())
+
+        assertTrue(registry.getValue("reader.night_start_minutes").write("1260"))
+        assertEquals("1260", registry.getValue("reader.night_start_minutes").read())
+        assertFalse(registry.getValue("reader.night_start_minutes").write("-1"))
+        assertFalse(registry.getValue("reader.night_start_minutes").write("1440"))
+        assertEquals("1260", registry.getValue("reader.night_start_minutes").read())
+
+        assertTrue(registry.getValue("reader.custom_accent").write("4CAF50"))
+        assertEquals("4CAF50", registry.getValue("reader.custom_accent").read())
+        assertFalse(registry.getValue("reader.custom_accent").write("#4CAF50"))
+        assertFalse(registry.getValue("reader.custom_accent").write("4caf50"))
+        assertTrue(registry.getValue("reader.custom_accent").write(SETTING_UNSET))
+        assertEquals(SETTING_UNSET, registry.getValue("reader.custom_accent").read())
+
+        assertTrue(registry.getValue("reader.theme").write("nocturne"))
+        assertEquals("nocturne", registry.getValue("reader.theme").read())
+        assertTrue(registry.getValue("reader.dark_theme").write("nocturne"))
+        assertEquals("nocturne", registry.getValue("reader.dark_theme").read())
+        assertFalse(registry.getValue("reader.light_theme").write("nocturne"))
+    }
+
+    @Test
+    fun `registry order replay preserves custom theme when auto night mode is also stored`() = runTest {
+        val sourceApp = app()
+        val sourceReader = reader()
+        configure(sourceApp, sourceReader)
+        val custom = ReaderTheme.Custom(0x002B36, 0xA8B5B5)
+        sourceReader.setDarkTheme(ReaderTheme.MIDNIGHT)
+        sourceReader.setAutoNightMode(true)
+        sourceReader.setTheme(ReaderThemeChoice.Custom(custom), clearAutoNightMode = false)
+
+        val sent = syncableSettings(sourceApp, sourceReader).associate { it.key to it.read() }
+        assertEquals("custom:002B36:A8B5B5", sent.getValue("reader.theme"))
+        assertEquals("midnight", sent.getValue("reader.dark_theme"))
+        assertEquals("true", sent.getValue("reader.auto_night_mode"))
+
+        val targetSettings = syncableSettings(app(), reader())
+        for (setting in targetSettings) {
+            assertTrue(
+                "${setting.key} refused a value another device produced",
+                setting.write(sent.getValue(setting.key)),
+            )
+        }
+        for (setting in targetSettings) {
+            assertEquals(
+                "${setting.key} did not match source after full registry replay",
+                sent.getValue(setting.key),
+                setting.read(),
+            )
+        }
+    }
+
     private suspend fun configure(a: AppSettingsRepository, r: ReaderPreferencesRepository) {
         r.setFontSize(1.5)
+        r.setCustomTheme(ReaderTheme.Custom(0x002B36, 0xA8B5B5))
+        r.setLightTheme(ReaderTheme.PARCHMENT)
+        r.setDarkTheme(ReaderTheme.TWILIGHT)
+        r.setAutoNightMode(true)
+        r.setNightSchedule(1200, 420)
+        r.setCustomAccent(0x4CAF50)
+        r.setDimImagesInDark(false)
         r.setLineHeight(1.6)
         r.setPageMargins(1.3)
         r.setHyphens(true)

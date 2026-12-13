@@ -159,6 +159,8 @@ fun BookDetailsScreen(
     onResetSharedSeries: (Book) -> Unit = {},
     onSaveMetadataEdits: (Book, FieldEdit, FieldEdit, FieldEdit, CoverEdit) -> Unit = { _, _, _, _, _ -> },
     onResetAllMetadataOverrides: (Book) -> Unit = {},
+    editInitially: Boolean = false,
+    onInitialEditConsumed: () -> Unit = {},
     /** A section the build adds under the file details, such as a reading tracker's. */
     extraSection: (@Composable (Modifier) -> Unit)? = null,
     /** Where else the review is published, when that makes it public. */
@@ -170,6 +172,12 @@ fun BookDetailsScreen(
     val details = (state as? BookDetailsUiState.Ready)?.details
     var viewingCover by rememberSaveable { mutableStateOf(false) }
     var editingMetadata by rememberSaveable(details?.book?.url) { mutableStateOf(false) }
+    LaunchedEffect(details?.book?.url, editInitially) {
+        if (editInitially && details != null) {
+            editingMetadata = true
+            onInitialEditConsumed()
+        }
+    }
     var editingSeries by rememberSaveable(details?.book?.url) { mutableStateOf(false) }
     var returnToMetadataAfterSeries by rememberSaveable(details?.book?.url) { mutableStateOf(false) }
     // The editor is dropped from composition while the series picker is up,
@@ -256,6 +264,7 @@ fun BookDetailsScreen(
                             Column(Modifier.padding(top = 20.dp).widthIn(max = WIDE_ACTIONS_WIDTH)) {
                                 actions()
                                 if (status.isNotEmpty()) ReadingStatusCard(status, Modifier.padding(top = 16.dp))
+                                SpotifyActions(details)
                             }
                         }
                     }
@@ -265,6 +274,7 @@ fun BookDetailsScreen(
                     if (status.isNotEmpty()) {
                         item(key = "status") { ReadingStatusCard(status, section.padding(top = 16.dp)) }
                     }
+                    item(key = "spotify") { Column(section) { SpotifyActions(details) } }
                 }
                 item(key = "evaluation") {
                     PersonalEvaluationCard(details, onSetEvaluation, section.padding(top = 16.dp), publicNote = reviewPublicNote())

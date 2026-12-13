@@ -1,22 +1,31 @@
-# Play usage and crash reporting
+# Usage and crash reporting
 
-Play releases default to reporting on; an existing opt-out wins. FOSS has a
-no-op reporter and no SDK, endpoint or reporting strings. Reporting uses a
-separate no-backup file, never the settings archive or account sync.
+Only Play releases send reports automatically. Reporting is on by default
+and respects an existing opt-out. F-Droid and GitHub share the `foss` build,
+which has no PostHog SDK or automatic reporting. It lets you share a
+sanitized JVM crash report yourself. Play stores the reporting preference
+outside backups, settings archives and account sync. Turning reporting off
+deletes queued events.
 
-The pinned `com.posthog:posthog-android:3.76.2` SDK is MIT licensed. Its runtime
+The pinned `com.posthog:posthog-android:4.1.0` SDK is MIT licensed. Its runtime
 closure adds the MIT core SDK and Apache-2.0 Kotlin, AndroidX, Curtains, Gson,
 OkHttp and Okio dependencies. The Android SDK core client is configured directly
-so no Android automatic capture integrations are installed. The license is
+so no Android automatic capture integrations are installed. Its license is
 shipped in Play assets and listed in About. Re-audit SDK queue and transport
 behavior when upgrading: SDK opt-out does not erase the queue, and close flushes.
 
-Only the fixed `UsageEvent` values, one fixed property (`server_type`, on
-`app_foregrounded` only) and sanitized JVM exceptions (with the
+Only the fixed `UsageEvent` values, build distribution (`play`),
+fixed server and provider categories, and
+sanitized JVM exceptions (with the
 active screen tag and JVM heap used/max in megabytes) may enter the queue.
 Events omit `$geoip_disable` so ingestion can add a location. The before-send
-allowlist removes SDK context enrichment. A transport gate rejects all paths
-except batch ingestion. Disable closes that gate, cancels calls, persists the
+allowlist removes SDK context enrichment. The transport gate allows only
+`/i/v1/analytics/events` for usage and crash batches. The SDK sends the project
+token in the Bearer authorization header and moves `$process_person_profile`
+to `options.process_person_profile` with the value `false`. A successful response
+must include a `results` object so the SDK can identify events to retry.
+
+Disable closes that gate, cancels calls, persists the
 preference, drains queue deletion and discards the installation ID. An HTTP
 request already delivered cannot be recalled. The uncaught handler waits at
 most two seconds for crash persistence before calling Android's prior handler.
@@ -25,28 +34,14 @@ Native crashes and ANRs are out of scope.
 
 ## Configuration
 
-Set `LISEUR_POSTHOG_PROJECT_TOKEN` to the EU project's public `phc_` token.
-Never supply a personal or administrative API token. Missing configuration
-leaves local releases disconnected. Debug and dev ignore the production token;
-explicit `LISEUR_POSTHOG_TEST_TOKEN` enables a separate EU test project only.
-Do not set the test variable to the production token.
+Play releases use the public client token for the Liseur project
+(344562) on PostHog Cloud EU. Debug and dev builds disable reporting.
 
-Official CI uses `-PofficialPlayRelease=true`, requiring both the public token
-and `LISEUR_REPORTING_CONSENT_REVIEWED=true`. Set these repository variables
-only after completing the release prerequisites below. The boolean records a
-human review; it is not consent and does not establish a legal exemption.
+Official CI uses `-PofficialPlayRelease=true` and requires
+`LISEUR_REPORTING_CONSENT_REVIEWED=true` after the release prerequisites below
+have been reviewed.
 
-## Projects
-
-Both projects are on PostHog Cloud EU, on the free plan. The free plan allows
-one project per organization, so they live in separate organizations:
-
-| Use | Organization | Project | ID |
-| --- | --- | --- | --- |
-| Play releases | Chmouel's Organization | Liseur | 344562 |
-| Debug and dev builds | Liseur Test | Liseur Test | 344594 |
-
-Each project has "Discard client IP data" on. Its GeoIP transformation is
+The project has "Discard client IP data" on. Its GeoIP transformation is
 followed by a property filter that keeps only `$geoip_city_name`,
 `$geoip_country_code` and `$geoip_country_name`; the IP is discarded after the
 lookup, so neither it nor finer location is stored. Keep that filter directly
@@ -92,8 +87,17 @@ for a successful undo. Collection, rating and undo events run after the
 database transaction commits; repeat lookups, rejected ratings and failed
 undo attempts do not count. Imports do not emit collection events. All four
 use only the fixed `vocabulary` feature category, without word, passage,
-meaning, note or rating data. They follow the existing reporting opt-out;
-FOSS keeps the no-op reporter.
+meaning, note or rating data.
+
+Reader reports record when a book is opened or marked finished and a closed
+foreground reading session in one of four duration ranges: under 5, 5–15,
+15–30 and 30 or more minutes. Sessions do not include read-aloud playback. Position
+sync runs report success, continuation or a broad failure category, including
+partial failures. They contain no book identifier, position or error detail.
+Successful server connections, passage translation outcomes (including service
+tests), and read-aloud completion and broad failure categories are also
+reported. Page translation reports the first translated sentence and the first
+halt per run; whole-book runs report completion, partial completion or failure.
 
 Each project has a "Liseur usage" dashboard: daily and weekly active
 installations from `app_foregrounded`, total and unique counts for Reader,
@@ -104,8 +108,9 @@ not people.
 
 ## Server kind probe
 
-`app_foregrounded` carries `server_type`, read from the connected account on
-every foreground: `calibre_web`, `komga`, `bookorbit`, `liseur_sync`, `custom`
+Every event carries `distribution=play`. The
+`app_foregrounded` event also carries `server_type`, read from the connected account on
+every foreground: `calibre_web`, `komga`, `bookorbit`, `liseur_sync`, `google_drive` (active Drive sync), `custom`
 (an OPDS catalog, a KOReader sync address or both) or `none` (no primary server
 connected; saved catalogs and local books do not count). `none` is a value
 rather than a missing property, so it can be counted; a report without one
@@ -121,14 +126,17 @@ a kind gets used after being connected. Adding a `ServerKind` without adding a
 
 ## Verification
 
-Run `testPlayDebugUnitTest --tests 'com.chmouel.liseur.insights.*'`, both flavor
-lint/debug builds, and `assemblePlayRelease`. A release build reads only
-`LISEUR_POSTHOG_PROJECT_TOKEN`, so for a local minified check set it to the
-test project's token; never ship that APK.
-Check the Play R8 mapping and a minified test crash for readable frames. App
-class/member names and line tables are retained, but R8 still optimizes app
-code and may inline small methods, so a crash needs the mapping of the build
-that produced it. Play has it: AGP embeds the mapping in the bundle
+Run the Play reporting tests with
+
+```bash
+./gradlew :app:testPlayDebugUnitTest --tests 'com.chmouel.liseur.insights.*'
+```
+
+Also run both flavor lint/debug builds and `assembleFossRelease` plus
+`assemblePlayRelease`. Check both R8 mappings and a minified test crash for
+readable frames. App class/member names and line tables are retained, but R8
+still optimizes app code and may inline small methods, so a crash needs the
+mapping of the build that produced it. Play has it: AGP embeds the mapping in the bundle
 (`BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map`) and the
 console retraces from that. The Developer Reporting API does not, and answers
 with the raw names plus a `r8-map-id-<id>` source file, which is the mapping
@@ -137,21 +145,22 @@ neither marker nor source file, so pick the mapping by the report's version
 (`app_version` on the event) and retrace with it:
 
 ```bash
-./gradlew :app:assemblePlayRelease          # at the report's version
+./gradlew :app:assemblePlayRelease            # use the report's version
 tools_path=$ANDROID_HOME/cmdline-tools/latest/bin
 "$tools_path/retrace" app/build/outputs/mapping/playRelease/mapping.txt trace.txt
 ```
 
 A mapping rebuilt from a tag comes out identical to the published one, source
-tree and toolchain permitting, and the release workflow keeps the copy it
-published as the `r8-mapping-<versionCode>` artifact. Do not match input and
-output frames by index: retrace omits frames it cannot place and expands
-inlined calls, so retrace the whole stack, and a frame on its own only when
-that answer matters. Inspect
-`fossDebugRuntimeClasspath` and the FOSS APK for SDK classes
-and the EU endpoint.
+tree and toolchain permitting. The release workflow keeps the FOSS mapping as
+`r8-mapping-foss-<versionCode>` and the Play mapping as
+`r8-mapping-<versionCode>`; Play also embeds its mapping in the bundle. Do
+not match input and output frames by index: retrace omits frames it cannot
+place and expands inlined calls, so retrace the whole stack, and a frame on
+its own only when that answer matters. Verify that `fossReleaseRuntimeClasspath`
+and the FOSS APK contain no PostHog dependencies, SDK classes, project token
+or EU endpoint.
 
-On a disposable emulator with an explicitly configured test token: capture all
+On a disposable emulator running a Play release with reporting enabled, capture all
 five events, generate an uncaught test exception containing a private
 sentinel, restart, and inspect received event JSON. `adb shell am crash <pid>`
 on the main process raises a JVM exception; `am crash <package>` hits the

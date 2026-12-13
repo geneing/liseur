@@ -454,6 +454,96 @@ class KosyncPositionSyncTest {
     }
 
     @Test
+    fun `an empty lookup is cached for automatic runs and manual sync checks again`() = runTest {
+        pair()
+        db.bookDao().upsert(book())
+        server.enqueue(json("{}"))
+
+        assertEquals(SyncOutcome.Success, sync().syncAll(null))
+        assertEquals(1, server.requestCount)
+        assertEquals(SyncOutcome.Success, sync().syncAll(null))
+        assertEquals(1, server.requestCount)
+
+        server.enqueue(progress(0.3))
+        assertEquals(SyncOutcome.Success, sync().syncManually(null))
+        assertEquals(2, server.requestCount)
+        assertEquals(0.3, db.readingProgressDao().get(BOOK)!!.totalProgression!!, 0.0)
+    }
+
+    @Test
+    fun `background book sync reuses the miss from opening the book`() = runTest {
+        pair()
+        db.bookDao().upsert(book())
+        server.enqueue(json("{}"))
+
+        assertEquals(SyncOutcome.Success, sync().syncBook(BOOK))
+        assertEquals(SyncOutcome.Success, sync().syncBook(BOOK, forceLookup = false))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `automatic previews reuse misses and a manual preview checks again`() = runTest {
+        pair()
+        db.bookDao().upsert(book())
+        server.enqueue(json("{}"))
+
+        assertNull((sync().previewBook(BOOK, forceLookup = false) as PreviewOutcome.Ready).preview.remote)
+        assertEquals(PreviewOutcome.NotSynced, sync().previewBook(BOOK, forceLookup = false))
+        assertEquals(1, server.requestCount)
+
+        server.enqueue(progress(0.3))
+        val manual = sync().previewBook(BOOK) as PreviewOutcome.Ready
+        assertEquals(0.3, manual.preview.remote!!, 0.0)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `changing only the status of an unread book can use the miss cache`() = runTest {
+        pair()
+        db.bookDao().upsert(book())
+        val finished = FinishedState(db.bookDao(), db.readingProgressDao())
+        finished.setFinished(BOOK, true)
+        assertNull(db.readingProgressDao().get(BOOK)!!.totalProgression)
+        server.enqueue(json("{}"))
+
+        assertEquals(SyncOutcome.Success, sync().syncAll(null))
+        assertEquals(SyncOutcome.Success, sync().syncAll(null))
+        assertEquals(1, server.requestCount)
+        assertNull(db.syncPeerStateDao().get(BOOK, peerKey()))
+    }
+
+    @Test
+    fun `a new local position at zero syncs immediately even after a cached miss`() = runTest {
+        pair()
+        db.bookDao().upsert(book())
+        server.enqueue(json("{}"))
+        assertEquals(SyncOutcome.Success, sync().syncAll(null))
+        record(progression = 0.0)
+        server.enqueue(json("{}"))
+        server.enqueue(json("{}"))
+
+        assertEquals(SyncOutcome.Success, sync().syncAll(null))
+        assertEquals(listOf("GET", "GET", "PUT"), requests().map { it.method })
+        assertEquals(0.0, db.syncPeerStateDao().get(BOOK, peerKey())!!.agreedProgression!!, 0.0)
+    }
+
+    @Test
+    fun `reconnecting the same account gives cached misses a fresh lookup`() = runTest {
+        pair()
+        db.bookDao().upsert(book())
+        server.enqueue(json("{}"))
+        assertEquals(SyncOutcome.Success, sync().syncAll(null))
+        val original = db.kosyncPeerDao().get()!!
+
+        repository().adopt(ProvedKosyncPairing(original))
+
+        server.enqueue(progress(0.3))
+        assertEquals(SyncOutcome.Success, sync().syncAll(null))
+        assertEquals(2, server.requestCount)
+        assertEquals(0.3, db.readingProgressDao().get(BOOK)!!.totalProgression!!, 0.0)
+    }
+
+    @Test
     fun `a 404 on auth still reads as not found`() = runTest {
         server.enqueue(MockResponse(code = 404, body = "Not Found"))
 
@@ -500,7 +590,7 @@ class KosyncPositionSyncTest {
     // -- Conflict ------------------------------------------------------------
 
     @Test
-    fun `both sides having moved is preserved, not decided`() = runTest {
+    fun `both sides moving adopts the further remote position`() = runTest {
         pair()
         db.bookDao().upsert(book())
         record(progression = 0.4)
@@ -508,11 +598,10 @@ class KosyncPositionSyncTest {
 
         assertEquals(SyncOutcome.Success, sync().syncAll(null))
 
-        // Neither side changed; the disagreement is on disk for the reader.
-        assertEquals(0.4, db.readingProgressDao().get(BOOK)?.totalProgression ?: 0.0, 0.0001)
+        assertEquals(0.9, db.readingProgressDao().get(BOOK)?.totalProgression ?: 0.0, 0.0001)
         val state = db.syncPeerStateDao().get(BOOK, peerKey())
-        assertEquals(true, state?.hasPending)
-        assertEquals(0.9, state?.pendingProgression ?: 0.0, 0.0001)
+        assertEquals(false, state?.hasPending)
+        assertNull(state?.pendingProgression)
         assertTrue(requests().none { it.method == "PUT" })
     }
 
@@ -522,7 +611,7 @@ class KosyncPositionSyncTest {
         db.bookDao().upsert(book())
         record(progression = 0.4)
         server.enqueue(progress(0.9))
-        sync().syncAll(null)
+        sync().previewBook(BOOK)
 
         val revision = db.readingProgressDao().get(BOOK)!!.localRevision
         assertEquals(ResolveOutcome.Done, sync().takeRemotePosition(BOOK, revision))
@@ -536,7 +625,7 @@ class KosyncPositionSyncTest {
         db.bookDao().upsert(book())
         record(progression = 0.4)
         server.enqueue(progress(0.9))
-        sync().syncAll(null)
+        sync().previewBook(BOOK)
 
         assertEquals(ResolveOutcome.Done, sync().keepLocalPosition(BOOK))
         assertEquals(false, db.syncPeerStateDao().get(BOOK, peerKey())?.hasPending)
@@ -558,7 +647,7 @@ class KosyncPositionSyncTest {
         db.bookDao().upsert(book())
         record(progression = 0.4)
         server.enqueue(progress(0.9))
-        sync().syncAll(null)
+        sync().previewBook(BOOK)
         sync().keepLocalPosition(BOOK)
         seen.clear()
 
@@ -873,10 +962,7 @@ class KosyncPositionSyncTest {
     }
 
     @Test
-    fun `a book the server never knew about is not pushed twice`() = runTest {
-        // The other half of the rule: with no agreement behind it there
-        // is nothing to conclude from silence, so a second run with
-        // nothing read in between says nothing.
+    fun `automatic sync checks again a day after the original miss`() = runTest {
         pair()
         db.bookDao().upsert(book())
         server.enqueue(json("{}"))
@@ -884,8 +970,11 @@ class KosyncPositionSyncTest {
         sync().syncAll(null)
         val after = server.requestCount
 
+        sync(clock = { NOW + 23 * 3_600_000L }).syncAll(null)
+        assertEquals(after, server.requestCount)
+
         server.enqueue(json("{}"))
-        sync().syncAll(null)
+        sync(clock = { NOW + 24 * 3_600_000L }).syncAll(null)
 
         assertEquals(after + 1, server.requestCount)
     }
@@ -899,8 +988,11 @@ class KosyncPositionSyncTest {
         server.enqueue(json("{}"))
         sync().syncAll(null)
         val key = peerKey()
+        db.kosyncMissingDocumentDao().mark(key, "missing", NOW)
 
         repository().disconnect()
+
+        assertNull(db.kosyncMissingDocumentDao().checkedAt(key, "missing"))
 
         assertNull(db.kosyncPeerDao().get())
         assertNull(db.syncPeerStateDao().get(BOOK, key))
@@ -1059,6 +1151,7 @@ class KosyncPositionSyncTest {
 
     private fun sync(
         online: Boolean = true,
+        clock: () -> Long = { NOW },
         connectedKind: ServerKind? = ServerKind.CUSTOM,
         catalogUrl: String? = "https://books.example",
         librarySyncActive: Boolean = false,
@@ -1071,6 +1164,7 @@ class KosyncPositionSyncTest {
             bookDao = db.bookDao(),
             progressDao = db.readingProgressDao(),
             peerStateDao = db.syncPeerStateDao(),
+            missingDocumentDao = db.kosyncMissingDocumentDao(),
             fingerprints = BookFingerprintStore(context, db.workIdentityDao()) { NOW },
             device = { DeviceIdentity(id = "dev-1", name = "Test Phone") },
             finishedState = FinishedState(db.bookDao(), db.readingProgressDao()),
@@ -1097,7 +1191,7 @@ class KosyncPositionSyncTest {
             networkAvailability = { online },
             externalLibrarySyncActive = { librarySyncActive },
             pointers = pointers,
-            now = { NOW },
+            now = clock,
             inTransaction = inTransaction,
         )
     }

@@ -1,12 +1,16 @@
 package com.chmouel.liseur.data.liseursync
 
 import android.util.Log
+import com.chmouel.liseur.data.remote.CatalogChanges
 import com.chmouel.liseur.data.remote.CatalogSource
 import com.chmouel.liseur.data.remote.CatalogWalk
 import com.chmouel.liseur.data.remote.RemoteBook
 import com.chmouel.liseur.data.remote.RemoteCredentials
 import com.chmouel.liseur.data.remote.BrowseCategory
 import com.chmouel.liseur.data.remote.RemoteSeriesMembership
+import com.chmouel.liseur.data.remote.SpotifyAction
+import com.chmouel.liseur.data.remote.SpotifyPosition
+import com.chmouel.liseur.data.remote.SpotifySource
 import com.chmouel.liseur.domain.Contributor
 import com.chmouel.liseur.domain.ContributorRoles
 import com.chmouel.liseur.domain.MetadataSnapshot
@@ -26,7 +30,56 @@ import org.json.JSONObject
  */
 class LiseurSyncCatalogClient(
     private val http: LiseurSyncHttp = LiseurSyncHttp(),
-) : CatalogSource {
+) : CatalogSource, SpotifySource {
+    override suspend fun spotify(
+        baseUrl: String,
+        credentials: RemoteCredentials,
+        bookId: String,
+        action: SpotifyAction,
+        proposal: SpotifyPosition?,
+    ): SpotifyPosition {
+        val url = LiseurSyncApi.spotify(baseUrl, bookId)
+        val reply = if (action == SpotifyAction.STATUS) {
+            http.get(url, credentials)
+        } else {
+            val request = JSONObject().put("action", action.name.lowercase())
+            if (action == SpotifyAction.ALIGN) {
+                requireNotNull(proposal)
+                request.put("checked", proposal.checked).put("reading", proposal.reading)
+            }
+            http.post(url, credentials, request)
+        }
+        val fallback = action == SpotifyAction.RESUME && !reply.optBoolean("played")
+        val place = reply.optJSONObject(if (fallback) "target" else "listening")
+        return SpotifyPosition(
+            reading = reply.getDouble("reading"),
+            checked = reply.optString("checked"),
+            chapter = place?.optString("name"),
+            offsetMs = place?.optLong("offset_ms") ?: 0,
+            openUrl = if (fallback) requireNotNull(place).getString("url") else null,
+        )
+    }
+
+
+    override suspend fun changes(baseUrl: String, credentials: RemoteCredentials, cursor: String?): CatalogChanges? {
+        val path = "/v1/catalog/changes" + (cursor?.let { "?cursor=" + android.net.Uri.encode(it) } ?: "")
+        val reply = try {
+            http.get(LiseurSyncApi.url(baseUrl, path), credentials, expected = setOf(404, 405))
+        } catch (e: LiseurSyncRejection) {
+            if (e.code == 404 || e.code == 405) return null
+            throw e
+        }
+        try {
+            val removed = reply.getJSONArray("removed")
+            val rows = reply.getJSONArray("books")
+            val mapped = books(rows)
+            if (rows.length() != mapped.size) throw java.io.IOException("Invalid catalog change")
+            return CatalogChanges(reply.getString("cursor"), reply.getBoolean("full"), mapped,
+                (0 until removed.length()).map { removed.getString(it) })
+        } catch (e: org.json.JSONException) {
+            throw java.io.IOException("Invalid catalog changes", e)
+        }
+    }
 
     /** Folder names for a browser; the ordinary catalog walk only needs ids. */
     suspend fun browseFolders(baseUrl: String, credentials: RemoteCredentials): List<BrowseCategory> {

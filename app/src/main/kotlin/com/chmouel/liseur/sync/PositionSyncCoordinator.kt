@@ -25,9 +25,10 @@ import kotlinx.coroutines.sync.withLock
 sealed interface SyncScope {
     /** Everything. */
     data object Full : SyncScope
+    data object Manual : SyncScope
 
     /** One book, for when someone is waiting on that book in particular. */
-    data class Book(val bookUrl: String) : SyncScope
+    data class Book(val bookUrl: String, val forceLookup: Boolean = true) : SyncScope
 }
 
 /**
@@ -63,6 +64,9 @@ class PositionSyncCoordinator(
      */
     private val carryOn: () -> Unit = {},
     private val onSynced: suspend () -> Unit = {},
+    private val onStarted: () -> Unit = {},
+    private val onOutcome: (SyncOutcome) -> Unit = {},
+    private val onRun: () -> (SyncOutcome?) -> Unit = { {} },
 ) {
 
     /** Re-counts unsettled disagreements without starting a run. */
@@ -93,7 +97,7 @@ class PositionSyncCoordinator(
     private val state = Mutex()
 
     private var inFlight: Running? = null
-    private val queued = mutableMapOf<SyncScope, CompletableDeferred<SyncOutcome>>()
+    private val queued = mutableMapOf<SyncScope, Queued>()
     private var liveIdentity: LiveIdentity? = null
     private var liveAccountGeneration = 0L
     private var liveGeneration = 0L
@@ -152,7 +156,13 @@ class PositionSyncCoordinator(
     private class Running(
         val scope: SyncScope,
         val startedAt: Long,
+        val maySkipBooks: Boolean,
         val result: CompletableDeferred<SyncOutcome>,
+    )
+
+    private class Queued(
+        val result: CompletableDeferred<SyncOutcome>,
+        var forceLookup: Boolean = false,
     )
 
     /**
@@ -178,14 +188,18 @@ class PositionSyncCoordinator(
         snapshot: SyncSnapshot? = null,
         carryingOn: Boolean = false,
     ): SyncOutcome {
-        val joinable = state.withLock {
-            inFlight?.takeIf { canSatisfy(it, scope, requestedAt) }?.result
-        }
-        if (joinable != null) return joinable.await()
-
-        val (slot, isLeader) = state.withLock {
+        val (work, isLeader) = state.withLock {
+            inFlight?.let {
+                if (canSatisfy(it, scope, requestedAt)) return@withLock Queued(it.result) to false
+            }
             queued[scope]?.let { return@withLock it to false }
-            val fresh = CompletableDeferred<SyncOutcome>()
+            if (scope is SyncScope.Book) {
+                queued[scope.copy(forceLookup = !scope.forceLookup)]?.let {
+                    if (scope.forceLookup) it.forceLookup = true
+                    return@withLock it to false
+                }
+            }
+            val fresh = Queued(CompletableDeferred(), (scope as? SyncScope.Book)?.forceLookup == true)
             queued[scope] = fresh
             fresh to true
         }
@@ -202,37 +216,58 @@ class PositionSyncCoordinator(
             // work happens changes; only the job does, which is what keeps
             // the run alive after the caller has walked away.
             CoroutineScope(currentCoroutineContext() + Job()).launch {
-                lead(scope, snapshot, slot, carryingOn)
+                lead(scope, snapshot, work, carryingOn)
             }
         }
-        return slot.await()
+        return work.result.await()
     }
 
     /** Takes the turn, runs [scope], and hands the answer to everyone waiting. */
     private suspend fun lead(
         scope: SyncScope,
         snapshot: SyncSnapshot?,
-        slot: CompletableDeferred<SyncOutcome>,
+        work: Queued,
         carryingOn: Boolean = false,
     ) {
         try {
             turn.withLock {
-                state.withLock {
+                val maySkipBooks = (scope == SyncScope.Full || scope is SyncScope.Book && !scope.forceLookup) &&
+                    try {
+                        sync.automaticSyncMaySkipBooks()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        true
+                    }
+                val actualScope = state.withLock {
                     queued.remove(scope)
-                    inFlight = Running(scope, System.currentTimeMillis(), slot)
+                    val selected = if (scope is SyncScope.Book) scope.copy(forceLookup = work.forceLookup) else scope
+                    inFlight = Running(
+                        selected,
+                        System.currentTimeMillis(),
+                        maySkipBooks && (selected !is SyncScope.Book || !selected.forceLookup),
+                        work.result,
+                    )
                     if (!carryingOn) carriedOn = 0
+                    selected
                 }
+                runCatching { onStarted() }
+                val report = runCatching { onRun() }.getOrDefault({})
                 val outcome = try {
-                    when (scope) {
+                    when (actualScope) {
+                        SyncScope.Manual -> sync.syncManually(snapshot)
                         SyncScope.Full -> sync.syncAll(snapshot, carryingOn)
-                        is SyncScope.Book -> sync.syncBook(scope.bookUrl)
+                        is SyncScope.Book -> sync.syncBook(actualScope.bookUrl, actualScope.forceLookup)
                     }
                 } catch (e: Throwable) {
-                    clearInFlight(slot)
-                    slot.completeExceptionally(e)
+                    if (e !is CancellationException) runCatching { report(null) }
+                    clearInFlight(work.result)
+                    work.result.completeExceptionally(e)
                     return@withLock
                 }
-                clearInFlight(slot)
+                clearInFlight(work.result)
+                runCatching { onOutcome(outcome) }
+                runCatching { report(outcome) }
                 if (outcome == SyncOutcome.Success || outcome == SyncOutcome.Incomplete) {
                     try {
                         onSynced()
@@ -242,7 +277,7 @@ class PositionSyncCoordinator(
                         // Widget refresh is best-effort; sync has already succeeded.
                     }
                 }
-                slot.complete(outcome)
+                work.result.complete(outcome)
                 if (!outcome.continuation) {
                     carriedOn = 0
                 } else if (carriedOn++ < MAX_CARRY_ONS) {
@@ -255,10 +290,10 @@ class PositionSyncCoordinator(
             // for a run that will never happen.
             withContext(NonCancellable) {
                 state.withLock {
-                    if (queued[scope] === slot) queued.remove(scope)
+                    if (queued[scope] === work) queued.remove(scope)
                 }
             }
-            slot.cancel(e)
+            work.result.cancel(e)
             throw e
         }
     }
@@ -272,8 +307,8 @@ class PositionSyncCoordinator(
      * Takes the same turn an ordinary sync does, so it cannot read a
      * position out from under a run that is halfway through writing one.
      */
-    suspend fun preview(bookUrl: String): PreviewOutcome =
-        turn.withLock { sync.previewBook(bookUrl) }
+    suspend fun preview(bookUrl: String, forceLookup: Boolean = true): PreviewOutcome =
+        turn.withLock { sync.previewBook(bookUrl, forceLookup) }
 
     suspend fun takeFurthest(bookUrl: String, preview: com.chmouel.liseur.data.remote.SyncPreview): ResolveOutcome =
         turn.withLock {
@@ -392,10 +427,12 @@ class PositionSyncCoordinator(
     ): Boolean {
         if (current.startedAt < requestedAt) return false
         return when (scope) {
-            SyncScope.Full -> current.scope is SyncScope.Full
+            SyncScope.Manual -> current.scope == SyncScope.Manual
+            SyncScope.Full -> current.scope == SyncScope.Full || current.scope == SyncScope.Manual
             is SyncScope.Book -> when (val running = current.scope) {
-                SyncScope.Full -> true
-                is SyncScope.Book -> running.bookUrl == scope.bookUrl
+                SyncScope.Full -> !scope.forceLookup || !current.maySkipBooks
+                SyncScope.Manual -> true
+                is SyncScope.Book -> running.bookUrl == scope.bookUrl && (!scope.forceLookup || !current.maySkipBooks)
             }
         }
     }

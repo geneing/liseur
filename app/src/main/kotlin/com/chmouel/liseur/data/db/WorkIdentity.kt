@@ -57,7 +57,7 @@ data class BookFingerprintRow(
  * it, or a book confirmed today would wait for the other device to
  * happen to push again.
  */
-@Entity(tableName = "work_alias", primaryKeys = ["book_url", "peer_id"])
+@Entity(tableName = "work_alias", primaryKeys = ["book_url", "peer_id"], indices = [androidx.room.Index("peer_id", "work_id")])
 data class WorkAlias(
     @ColumnInfo(name = "book_url") val bookUrl: String,
     @ColumnInfo(name = "peer_id") val peerId: String,
@@ -159,6 +159,10 @@ interface WorkIdentityDao {
     }
 
     @Transaction
+    suspend fun saveResolutions(resolutions: List<Pair<Book, WorkAlias>>): List<WorkAlias> =
+        resolutions.mapNotNull { (book, alias) -> alias.takeIf { saveResolution(book, alias) } }
+
+    @Transaction
     suspend fun saveAmbiguity(book: Book, ambiguity: WorkAmbiguity): Boolean {
         val current = resolvedBook(book.url) ?: return false
         if (!current.sameGeneration(book)) return false
@@ -193,6 +197,15 @@ interface WorkIdentityDao {
         """,
     )
     fun observeFingerprints(): Flow<List<BookFingerprintRow>>
+
+    @Query(
+        """
+        SELECT book_fingerprint.* FROM book_fingerprint
+        INNER JOIN books ON books.url = book_fingerprint.book_url
+        WHERE books.file_modified_at IS book_fingerprint.file_modified_at
+        """,
+    )
+    suspend fun freshFingerprints(): List<BookFingerprintRow>
 
     @Upsert
     suspend fun upsert(row: BookFingerprintRow)
@@ -233,6 +246,17 @@ interface WorkIdentityDao {
     @Query("SELECT * FROM work_alias WHERE peer_id = :peerId")
     suspend fun aliasesFor(peerId: String): List<WorkAlias>
 
+    @Query("SELECT a.* FROM work_alias a JOIN books b ON b.url = a.book_url WHERE a.peer_id = :peerId")
+    suspend fun catalogAliasesFor(peerId: String): List<WorkAlias>
+
+    @Query("""SELECT a.* FROM work_alias a JOIN books b ON b.url = a.book_url
+        WHERE a.peer_id = :peerId AND a.work_id IN (:workIds)""")
+    suspend fun catalogAliasesForWorks(peerId: String, workIds: List<String>): List<WorkAlias>
+
+    @Query("""SELECT DISTINCT work_id FROM work_alias
+        WHERE peer_id = :peerId AND book_url IN (:urls)""")
+    suspend fun worksForBooks(peerId: String, urls: List<String>): List<String>
+
     @Query("SELECT * FROM work_alias")
     fun observeAliases(): Flow<List<WorkAlias>>
 
@@ -264,9 +288,16 @@ interface WorkIdentityDao {
         """
         UPDATE work_alias SET annotations_reconciled_at = :at
         WHERE book_url = :bookUrl AND peer_id = :peerId
+          AND NOT EXISTS (
+              SELECT 1 FROM books WHERE url = :bookUrl
+                AND (downloaded_at > :at OR (local_uri IS NULL AND download_state != 'DOWNLOADED'))
+          )
         """,
     )
     suspend fun markAnnotationsReconciled(bookUrl: String, peerId: String, at: Long)
+
+    @Query("UPDATE work_alias SET annotations_reconciled_at = 0 WHERE book_url = :bookUrl")
+    suspend fun forgetBookAnnotationReconciliation(bookUrl: String)
 
     /**
      * Raises the forgotten-furthest floor for every book under this
@@ -332,6 +363,24 @@ interface WorkIdentityDao {
         """,
     )
     suspend fun namingCountForBook(bookUrl: String): Int
+
+    /**
+     * Naming records that represent a user decision, an open ambiguity,
+     * or another peer's agreement — anything beyond an automatic alias
+     * for [currentPeerId].
+     */
+    @Query(
+        """
+        SELECT (SELECT COUNT(*) FROM work_alias
+                WHERE book_url = :bookUrl
+                  AND (confirmed = 1
+                       OR confidence = 'rejected'
+                       OR :currentPeerId IS NULL
+                       OR peer_id != :currentPeerId)) +
+               (SELECT COUNT(*) FROM work_ambiguity WHERE book_url = :bookUrl)
+        """,
+    )
+    suspend fun userOrForeignNamingCountForBook(bookUrl: String, currentPeerId: String?): Int
 
     @Query("DELETE FROM work_ambiguity WHERE book_url IN (:bookUrls)")
     suspend fun forgetAmbiguities(bookUrls: List<String>)

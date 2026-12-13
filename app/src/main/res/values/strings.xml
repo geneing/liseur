@@ -514,10 +514,6 @@
         <item quantity="one">Last sync: %1$d reading position sent</item>
         <item quantity="other">Last sync: %1$d reading positions sent</item>
     </plurals>
-    <plurals name="server_sync_unresolved">
-        <item quantity="one">%1$d book is waiting on you to pick a position. You\'ll be asked when you open it.</item>
-        <item quantity="other">%1$d books are waiting on you to pick a position. You\'ll be asked when you open them.</item>
-    </plurals>
     <plurals name="server_sync_stranded">
         <item quantity="one">%1$d book holds reading from a different login. That position stays here and won\'t be sent.</item>
         <item quantity="other">%1$d books hold reading from a different login. Those positions stay here and won\'t be sent.</item>
@@ -561,6 +557,12 @@
     <string name="colour_pink">Pink</string>
     <string name="colour_purple">Purple</string>
     <string name="colour_orange">Orange</string>
+    <string name="selection_extend">Extend selection</string>
+    <string name="selection_hold_other_end">Long-press the other word</string>
+    <string name="selection_return_to_start">Return to selection start</string>
+    <string name="selection_cancel">Cancel selection</string>
+    <string name="selection_section_changed">Selection ended at the section boundary.</string>
+    <string name="selection_extended">Selection extended</string>
     <string name="annotation_note">Note</string>
     <string name="annotation_note_title">Note</string>
     <string name="annotation_note_hint">What did this make you think?</string>
@@ -653,6 +655,15 @@
     <string name="remove_from_library">Remove from library</string>
     <string name="book_actions_book_section">Book</string>
     <string name="book_actions_manage">Manage book</string>
+    <string name="book_actions_manage_export">Export</string>
+    <string name="book_actions_manage_device">On this device</string>
+    <string name="book_actions_share_epub">Share EPUB</string>
+    <string name="book_actions_share_epub_summary">Send to another app</string>
+    <string name="book_actions_save_copy">Save a copy</string>
+    <string name="book_actions_save_copy_summary">Choose a folder and filename</string>
+    <string name="book_file_share_failed">Couldn’t share the EPUB.</string>
+    <string name="book_file_save_failed">Couldn’t save the EPUB.</string>
+    <string name="book_file_saved">EPUB saved.</string>
     <string name="book_actions_manage_server">Server</string>
     <string name="remove_from_library_warning">“%1$s” will be removed from your library. The file stays on this device. You can add it back from Settings → Hidden books.</string>
     <string name="book_hidden">“%1$s” removed from the library.</string>
@@ -716,10 +727,15 @@
     <string name="reader_size_decrease">Decrease font size</string>
     <string name="reader_size_increase">Increase font size</string>
     <string name="reader_brightness">Brightness</string>
+    <string name="reader_brightness_dark">Brightness · Dark</string>
+    <string name="reader_brightness_night">Brightness · Night</string>
+    <string name="reader_brightness_status_system">System</string>
+    <string name="reader_brightness_extra_dim">Extra dim</string>
     <string name="reader_brightness_decrease">Decrease brightness</string>
     <string name="reader_brightness_increase">Increase brightness</string>
     <string name="reader_brightness_system">Follow system brightness</string>
     <string name="reader_brightness_level">Brightness %1$d%%</string>
+    <string name="reader_brightness_level_extra_dim">Brightness %1$d%%, extra dim</string>
     <string name="reader_brightness_edge">Swipe up or down along this edge of the page to change the brightness.</string>
     <string name="brightness_edge_off">Off</string>
     <string name="brightness_edge_left">Left</string>
@@ -799,11 +815,54 @@
     <string name="reader_theme_auto_detail">Automatic follows the app theme: dark pages when the app is dark, light when it is not.</string>
     <string name="reader_theme_light">Light</string>
     <string name="reader_theme_sepia">Sepia</string>
+    <string name="reader_theme_day">Day</string>
+    <string name="reader_theme_warm_paper">Warm paper</string>
+    <string name="reader_theme_parchment">Parchment</string>
+    <string name="reader_theme_sand">Sand</string>
+    <string name="reader_theme_sage">Sage</string>
     <string name="reader_theme_dark">Dark</string>
     <string name="reader_theme_black">Black</string>
     <string name="reader_theme_amber">Amber</string>
     <string name="reader_theme_night_red">Night red</string>
     <string name="reader_theme_charcoal">Charcoal</string>
+    <string name="reader_theme_twilight">Twilight</string>
+    <string name="reader_theme_console">Console</string>
+    <string name="reader_theme_midnight">Midnight</string>
+    <string name="reader_theme_nocturne">Nocturne</string>
+    <string name="reader_theme_auto_short">Auto</string>
+    <string name="reader_theme_quick_night">Night</string>
+    <string name="reader_theme_custom">Custom</string>
+    <string name="reader_theme_custom_short">Custom</string>
+    <string name="reader_theme_custom_title">Custom theme</string>
+    <string name="reader_theme_custom_edit">Edit</string>
+    <string name="reader_theme_custom_summary">%1$s on %2$s</string>
+    <string name="reader_theme_custom_text">Text</string>
+    <string name="reader_theme_custom_page">Page</string>
+    <string name="reader_theme_custom_swap">Swap text and page colours</string>
+    <string name="reader_theme_custom_contrast_aaa">%1$.1f:1 · AAA</string>
+    <string name="reader_theme_custom_contrast_aa">%1$.1f:1 · AA</string>
+    <string name="reader_theme_custom_contrast_low">%1$.1f:1 · Low contrast</string>
+    <string name="reader_theme_custom_apply">Apply</string>
+    <string name="reader_theme_follow_system">Follow app theme</string>
+    <string name="reader_theme_auto_night">Auto night mode</string>
+    <string name="reader_theme_auto_night_detail">Reading theme will automatically switch between dark and light theme</string>
+    <string name="reader_theme_auto_night_start">Start</string>
+    <string name="reader_theme_auto_night_end">End</string>
+    <string name="reader_theme_auto_night_summary">Auto night mode · %1$s–%2$s</string>
+    <string name="reader_theme_follow_system_summary">Follow app · %1$s / %2$s</string>
+    <string name="reader_theme_section_light">Light theme</string>
+    <string name="reader_theme_section_dark">Dark theme</string>
+    <string name="reader_theme_section_custom_colors">Custom colors</string>
+    <string name="reader_theme_custom_colors_button">Custom page &amp; text hex…</string>
+    <string name="reader_theme_section_accent">Accent color</string>
+    <string name="reader_theme_use_custom_accent">Use custom accent color</string>
+    <string name="reader_theme_accent_hex">Accent hex</string>
+    <string name="reader_theme_section_night_reading">Night reading</string>
+    <string name="reader_theme_dim_images">Dim illustrations in dark mode</string>
+    <string name="reader_theme_dim_images_detail">Softens bright images and diagrams on dark and night pages</string>
+    <string name="reader_theme_color_wheel">Color wheel</string>
+    <string name="reader_theme_color_brightness">Brightness</string>
+    <string name="reader_theme_ok">OK</string>
     <string name="reader_low_light">Low light</string>
     <string name="reader_low_light_hint">Warm pages with less blue light, for reading at night.</string>
     <string name="reader_low_light_sample">The lamp burned low, and the page glowed softly in the quiet room.</string>
@@ -829,6 +888,24 @@
     <string name="reader_typography_own_on">Font, size, line spacing and margins stay with this book. Alignment, hyphenation, weight and letter, word and paragraph spacing are shared with every book.</string>
     <string name="reader_typography_own_off">Font, size, line spacing and margins are shared with every book.</string>
     <string name="reader_advanced">Advanced</string>
+    <string name="reader_advanced_tab_typography">Typography</string>
+    <string name="reader_advanced_tab_layout">Layout</string>
+    <string name="reader_advanced_tab_behaviour">Behaviour</string>
+    <string name="reader_advanced_tab_book">Book</string>
+    <string name="reader_advanced_reset_section">Reset</string>
+    <string name="reader_advanced_publisher_default">Publisher default</string>
+    <string name="reader_advanced_customised">Customised</string>
+    <string name="reader_advanced_fine_spacing">Fine spacing &amp; hyphenation</string>
+    <string name="reader_advanced_overrides_active">%1$d active</string>
+    <string name="reader_advanced_layout_scrolled">Continuous scroll</string>
+    <string name="reader_advanced_layout_paged">Paged</string>
+    <string name="reader_advanced_footer_slot_left">Left</string>
+    <string name="reader_advanced_footer_slot_centre">Centre</string>
+    <string name="reader_advanced_footer_slot_right">Right</string>
+    <string name="reader_advanced_footer_hidden">Footer hidden</string>
+    <string name="reader_advanced_footer_chapter_sample">Chapter IV</string>
+    <string name="reader_spacing_decrease">Decrease %1$s</string>
+    <string name="reader_spacing_increase">Increase %1$s</string>
     <string name="reader_auto_scroll">Scroll the page for me</string>
     <string name="reader_auto_scroll_detail">The page carries itself along, and the screen stays awake. Touch it to stop, or use the controls at the bottom to pause, change the speed or stop.</string>
     <string name="reader_auto_scroll_speed">Scrolling speed</string>
@@ -1084,10 +1161,6 @@
     <string name="server_row_re_pair" formatted="true">%1$s · Sign in again to sync</string>
     <string name="server_row_local_network" formatted="true">%1$s · Local network access needed</string>
     <string name="server_row_sync_failed" formatted="true">%1$s · Could not sync progress</string>
-    <plurals name="server_row_needs_review">
-        <item quantity="one">%1$s · %2$d book needs review</item>
-        <item quantity="other">%1$s · %2$d books need review</item>
-    </plurals>
     <string name="settings_search">Search settings</string>
     <string name="settings_search_prompt">Type a word from a setting\'s name or description.</string>
     <string name="settings_search_no_results">No setting matches “%1$s”.</string>
@@ -1458,7 +1531,6 @@
     <string name="reader_menu_scroll_mode">Scroll mode</string>
     <string name="reader_menu_auto_scroll">Auto-scroll</string>
     <string name="reader_menu_translate">Translate</string>
-    <string name="reader_menu_whole_book">Whole book</string>
     <string name="reader_menu_read_aloud">Read aloud</string>
     <string name="reader_menu_sync">Sync</string>
     <string name="reader_menu_book_info">Book info</string>
@@ -2035,7 +2107,7 @@
         <item quantity="other">Send the text of %1$d chapters to %2$s to recap them?</item>
     </plurals>
     <string name="whole_book_title">Whole-book translations</string>
-    <string name="whole_book_none">Long-press a book cover and choose Translation to prepare it for offline reading.</string>
+    <string name="whole_book_none">Long-press a book cover and choose %1$s → %2$s to prepare it for offline reading.</string>
     <string name="whole_book_scanning">Checking the book locally. No book text is sent during this check.</string>
     <string name="whole_book_opening">Opening and verifying the book…</string>
     <string name="whole_book_validating">Checking book sections…</string>
@@ -2469,6 +2541,7 @@
     <string name="vocabulary_note_help">An example, association, or memory aid.</string>
     <string name="vocabulary_discard_changes">Your changes to this card will be lost.</string>
     <string name="book_metadata_edit_title">Edit details</string>
+    <string name="book_metadata_edit_scope_note">Changes apply in Liseur. Shared and saved EPUB files keep their original metadata.</string>
     <string name="book_metadata_cover_label">Cover</string>
     <string name="book_metadata_choose_cover">Choose cover</string>
     <string name="book_metadata_remove_cover">Remove cover</string>
@@ -2482,4 +2555,26 @@
     <string name="book_metadata_no_series">None</string>
     <string name="evaluation_review_public">Review</string>
     <string name="view_cover">View cover</string>
+    <string name="companion_as_of">As of %1$s</string>
+    <string name="focus_reading_title">Focus reading</string>
+    <string name="focus_reading_menu_detail">Read one sentence at a time</string>
+    <string name="focus_reading_enable">Turn on focus reading</string>
+    <string name="focus_reading_disable">Turn off focus reading</string>
+    <string name="focus_reading_enable_audio">Turn on voice</string>
+    <string name="focus_reading_mute_audio">Switch to silent reading</string>
+    <string name="focus_reading_speed">Reading speed</string>
+    <string name="focus_reading_wpm_value">%1$d wpm</string>
+    <string name="focus_reading_manual">Manual</string>
+    <string name="focus_reading_auto">Auto</string>
+    <string name="focus_reading_show_controls">Show controls</string>
+    <string name="focus_reading_hide_controls">Hide controls</string>
+    <string name="spotify_brand" translatable="false">Spotify</string>
+    <string name="spotify_resume">Resume in %1$s</string>
+    <string name="spotify_align">Align with %1$s</string>
+    <string name="spotify_no_position">Play a chapter in %1$s, then pause and try again.</string>
+    <string name="spotify_changed">Your position changed. Check both positions again.</string>
+    <string name="spotify_failed">Check your position in %1$s.</string>
+    <string name="spotify_playing">Playback started on your active %1$s device.</string>
+    <string name="spotify_aligned">Positions aligned.</string>
+    <string name="spotify_align_confirm">Match %1$d%% in the EPUB to %2$s at %3$s in %4$s?</string>
 </resources>

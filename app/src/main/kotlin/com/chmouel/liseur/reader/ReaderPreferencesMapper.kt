@@ -72,11 +72,19 @@ fun ReaderPrefs.toEpubPreferences(
         fontSize = prefs.fontSize,
         scroll = scroll,
         theme = when (theme) {
-            ReaderTheme.LIGHT -> Theme.LIGHT
-            ReaderTheme.SEPIA -> Theme.SEPIA
-            ReaderTheme.DARK, ReaderTheme.BLACK,
-            ReaderTheme.AMBER, ReaderTheme.NIGHT_RED, ReaderTheme.CHARCOAL,
+            ReaderTheme.Preset.LIGHT, ReaderTheme.Preset.DAY,
+            ReaderTheme.Preset.WARM_PAPER, ReaderTheme.Preset.SAGE,
+            -> Theme.LIGHT
+            ReaderTheme.Preset.SEPIA, ReaderTheme.Preset.PARCHMENT,
+            ReaderTheme.Preset.SAND,
+            -> Theme.SEPIA
+            ReaderTheme.Preset.DARK, ReaderTheme.Preset.BLACK,
+            ReaderTheme.Preset.AMBER, ReaderTheme.Preset.NIGHT_RED,
+            ReaderTheme.Preset.CHARCOAL, ReaderTheme.Preset.TWILIGHT,
+            ReaderTheme.Preset.CONSOLE, ReaderTheme.Preset.MIDNIGHT,
+            ReaderTheme.Preset.NOCTURNE,
             -> Theme.DARK
+            is ReaderTheme.Custom -> if (theme.isDarkPage) Theme.DARK else Theme.LIGHT
         },
         // Readium's own palette is close to ours but not identical (its sepia
         // is #FAF4E8 against our #F6EFDF, its dark #000000 against our
