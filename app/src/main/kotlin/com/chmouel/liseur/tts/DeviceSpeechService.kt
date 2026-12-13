@@ -552,7 +552,22 @@ private class DeviceTts(private val context: Context) {
         null
     }
 
-    suspend fun synthesize(text: String, voiceId: String): SpeechAudio = use { tts ->
+    suspend fun synthesize(text: String, voiceId: String): SpeechAudio {
+        val audio = synthesizeOnce(text, voiceId)
+        // An engine can hand back audio that ends mid-word, with none of the
+        // silence a finished utterance carries after it. Such a sentence is
+        // re-said in two clause halves, whose own endings are joined here.
+        if (!endsAbruptly(audio.pcm)) return audio
+        val halves = clauseHalves(text) ?: return audio
+        val first = synthesizeOnce(halves.first, voiceId)
+        val second = synthesizeOnce(halves.second, voiceId)
+        val joined = ByteArray(first.pcm.size + second.pcm.size)
+        first.pcm.copyInto(joined)
+        second.pcm.copyInto(joined, first.pcm.size)
+        return SpeechAudio(joined)
+    }
+
+    private suspend fun synthesizeOnce(text: String, voiceId: String): SpeechAudio = use { tts ->
         val id = "liseur-${ids.incrementAndGet()}"
         val utterance = Utterance()
         val file = File.createTempFile("speech", ".wav", context.cacheDir)
@@ -645,3 +660,58 @@ private class DeviceTts(private val context: Context) {
 
 /** What the engine says [voice] speaks, normalized; null when its tag is not a language. */
 private fun languagesOf(voice: DeviceVoice): Set<String>? = SpeechLanguage.normalize(voice.language)?.let(::setOf)
+
+/**
+ * Whether 16-bit mono [pcm] ends mid-word: under 200 ms of near-silence at
+ * its end while the last quarter second is still loud. A finished utterance
+ * from a device voice ends with a longer stretch of silence than that.
+ */
+internal fun endsAbruptly(pcm: ByteArray): Boolean {
+    val frames = pcm.size / 2
+    if (frames == 0) return false
+    fun sample(frame: Int): Int {
+        val at = frame * 2
+        return pcm[at].toInt() and 0xFF or (pcm[at + 1].toInt() shl 8)
+    }
+    var trailing = 0
+    var at = frames - 1
+    while (at >= 0 && sample(at) in -SILENCE..SILENCE) {
+        trailing++
+        at--
+    }
+    if (trailing * 1000L >= 200L * SpeechAudio.SAMPLE_RATE) return false
+    val window = minOf(frames, SpeechAudio.SAMPLE_RATE / 4)
+    var sum = 0.0
+    for (frame in frames - window until frames) {
+        val value = sample(frame)
+        sum += value.toDouble() * value
+    }
+    return kotlin.math.sqrt(sum / window) > 300.0
+}
+
+/** Near-silence in a device voice's PCM, in 16-bit sample units. */
+private const val SILENCE = 200
+
+/**
+ * [text] cut in two at a clause mark past its first third, the mark staying
+ * with the first half; null when the text is too short or has no such mark.
+ */
+internal fun clauseHalves(text: String): Pair<String, String>? {
+    if (text.length < 80) return null
+    val lo = (text.length * 0.35).toInt()
+    val hi = (text.length * 0.70).toInt()
+    for (mark in listOf(';', ':')) {
+        val at = text.lastIndexOf(mark, hi)
+        if (at >= lo) return halvesAt(text, at)
+    }
+    val comma = text.lastIndexOf(',', hi)
+    if (comma >= lo) return halvesAt(text, comma)
+    val space = text.lastIndexOf(' ', text.length / 2)
+    if (space > 0) return text.substring(0, space) to text.substring(space + 1).trim()
+    return null
+}
+
+private fun halvesAt(text: String, mark: Int): Pair<String, String>? {
+    val second = text.substring(mark + 1).trim()
+    return if (second.isEmpty()) null else text.substring(0, mark + 1) to second
+}
