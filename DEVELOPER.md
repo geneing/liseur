@@ -1680,7 +1680,9 @@ changing reader behavior.
   `AudioTrackPcmOutput` via `AudioTrack.playbackParams`: keeps pitch,
   applies mid-sentence, cached audio stays valid; the stall deadline
   allows for the slowest speed. The media session's speed button still
-  walks the round rates.
+  walks the round rates. The 2× ceiling is this fork's deliberate
+  divergence from upstream (3× presets on `main`); keep it on the next
+  upstream merge rather than taking upstream's `ReadAloudSpeed` wholesale.
 - `read_aloud_sentences_per_request` (1 to 5, default 1) is read at
   session start; `BoundedSentenceTokenizer.factory(n)` groups within 600
   characters and is shared by navigator and prefetcher. Highlight and

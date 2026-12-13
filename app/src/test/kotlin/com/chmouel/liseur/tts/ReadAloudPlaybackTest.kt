@@ -76,6 +76,7 @@ class ReadAloudPlaybackTest {
     private val scope = CoroutineScope(SupervisorJob() + main)
 
     private val played: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    private val playedLeadIns: MutableList<Int> = Collections.synchronizedList(mutableListOf())
     private val requested = ConcurrentHashMap<String, AtomicInteger>()
 
     /** Fails the nth request for a sentence, once. */
@@ -176,6 +177,7 @@ class ReadAloudPlaybackTest {
     private val output = object : PcmOutput {
         override suspend fun play(pcm: ByteArray, fromFrame: Int, leadInMillis: Int) {
             delay(5)
+            playedLeadIns += leadInMillis
             played += String(pcm)
         }
 
@@ -188,6 +190,7 @@ class ReadAloudPlaybackTest {
         anchored: Boolean = false,
         contextIdentity: suspend () -> String? = { null },
         keyBuilder: (suspend (String, Locator, String?, String?) -> SpeechKey)? = null,
+        breaks: () -> ReadAloudBreaks? = { null },
     ): ReadAloudPlayback {
         val context = ApplicationProvider.getApplicationContext<Application>()
         return runBlocking(main) {
@@ -211,6 +214,7 @@ class ReadAloudPlaybackTest {
                 anchored = anchored,
                 contextIdentity = contextIdentity,
                 keyBuilder = keyBuilder,
+                breaks = breaks,
             )
         }
     }
@@ -275,6 +279,15 @@ class ReadAloudPlaybackTest {
         runBlocking(main) { playback.pause() }
         awaitWaiting(false)
         assertEquals(listOf(FIRST), played.toList())
+    }
+
+    @Test
+    fun pausesAreLaidDownBetweenSentencesButNotBeforeTheFirst() {
+        playback = newPlayback(breaks = { ReadAloudBreaks(sentenceMillis = 100, paragraphFactor = 2f) })
+        runBlocking(main) { playback.start(chapterStart) }
+        awaitPlayed(2)
+        assertEquals(listOf(FIRST, SECOND), played.toList())
+        assertEquals(listOf(0, 100), playedLeadIns.toList())
     }
 
     @Test
