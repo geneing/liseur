@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -124,8 +125,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.chmouel.liseur.R
+import com.chmouel.liseur.data.settings.WordLookupMode
 import com.chmouel.liseur.domain.DictionaryUrl
 import com.chmouel.liseur.domain.WiktionaryEditions
+import com.chmouel.liseur.translate.TranslateFeature
 import com.chmouel.liseur.translate.TranslationLanguages
 import com.chmouel.liseur.tts.VoiceLabel
 import com.chmouel.liseur.ui.LiseurModalBottomSheet
@@ -231,6 +234,12 @@ fun DefinitionSheet(
     selectedDefinitionActions: (@Composable (String, String?) -> Unit)? = null,
     client: WiktionaryClient = remember { WiktionaryClient() },
     vocabularyAction: (@Composable (String?, String?) -> Unit)? = null,
+    mode: WordLookupMode = WordLookupMode.TRANSLATION,
+    onModeChange: (WordLookupMode) -> Unit = {},
+    translation: TranslateFeature = TranslateFeature.None,
+    translationSource: String? = null,
+    translationTarget: String? = null,
+    onTranslationPairChange: (String?, String?) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val offlineState by OfflineDictionary.state(context).collectAsState()
@@ -361,6 +370,10 @@ fun DefinitionSheet(
                 selection = null
             }
         }
+        LaunchedEffect(mode) {
+            selection = null
+            focusedOwner = null
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
@@ -421,10 +434,21 @@ fun DefinitionSheet(
                     },
                 )
 
-                if (onSelectText != null) {
-                    DefinitionModeControl(onSelectText = onSelectText)
-                }
+                WordLookupModeControl(
+                    mode = mode,
+                    onModeChange = onModeChange,
+                    onSelectText = onSelectText,
+                )
 
+                if (mode == WordLookupMode.TRANSLATION) {
+                    translation.LookupTranslation(
+                        word = term,
+                        declared = listOfNotNull(bookLanguage),
+                        source = translationSource,
+                        target = translationTarget,
+                        onPairChange = onTranslationPairChange,
+                    )
+                } else {
                 var choosingLanguage by remember(term) { mutableStateOf(false) }
                 val uiLocale = LocalConfiguration.current.locales[0]
                 val candidateActiveLanguage = activeDefinitionLanguage(
@@ -589,6 +613,7 @@ fun DefinitionSheet(
                     onOpenInApp = { onOpenInDictionaryApp(term) },
                     onOpenFullEntry = { onOpenInBrowser(entry, baseUrl) },
                 )
+                }
             }
 
             val selectedText = selection?.second
@@ -660,7 +685,11 @@ private fun LookupResult(state: DictionaryState, term: String, onOpenInBrowser: 
 }
 
 @Composable
-private fun DefinitionModeControl(onSelectText: () -> Unit) {
+private fun WordLookupModeControl(
+    mode: WordLookupMode,
+    onModeChange: (WordLookupMode) -> Unit,
+    onSelectText: (() -> Unit)?,
+) {
     val eInk = LocalEInk.current
     Surface(
         shape = CircleShape,
@@ -678,25 +707,37 @@ private fun DefinitionModeControl(onSelectText: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             DefinitionModeSegment(
-                label = stringResource(R.string.vocabulary_definition),
-                icon = Icons.AutoMirrored.Outlined.MenuBook,
-                selected = true,
+                label = stringResource(R.string.translation_settings_title),
+                icon = Icons.Outlined.Translate,
+                selected = mode == WordLookupMode.TRANSLATION,
                 eInk = eInk,
-                onClick = {},
+                onClick = { if (mode != WordLookupMode.TRANSLATION) onModeChange(WordLookupMode.TRANSLATION) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
             )
             DefinitionModeSegment(
-                label = stringResource(R.string.dictionary_select_text),
-                icon = Icons.Outlined.SelectAll,
-                selected = false,
+                label = stringResource(R.string.vocabulary_definition),
+                icon = Icons.AutoMirrored.Outlined.MenuBook,
+                selected = mode == WordLookupMode.DEFINITION,
                 eInk = eInk,
-                onClick = onSelectText,
+                onClick = { if (mode != WordLookupMode.DEFINITION) onModeChange(WordLookupMode.DEFINITION) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
             )
+            if (onSelectText != null) {
+                DefinitionModeSegment(
+                    label = stringResource(R.string.dictionary_select_text),
+                    icon = Icons.Outlined.SelectAll,
+                    selected = false,
+                    eInk = eInk,
+                    onClick = onSelectText,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+            }
         }
     }
 }

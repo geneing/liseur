@@ -1,7 +1,9 @@
 package com.chmouel.liseur.translate
 
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import com.chmouel.liseur.R
 import com.chmouel.liseur.data.settings.ReaderTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +71,20 @@ interface TranslateFeature {
         bookUrl: String? = null,
     )
 
+    /**
+     * The translation pane of the word lookup sheet: translates [word] with
+     * the chosen service, showing the remembered language pair [source] and
+     * [target] and reporting a newly picked pair through [onPairChange].
+     */
+    @Composable
+    fun LookupTranslation(
+        word: String,
+        declared: List<String>,
+        source: String?,
+        target: String?,
+        onPairChange: (String?, String?) -> Unit,
+    )
+
     /** The chosen service, ready to translate a page sentence by sentence; null when there is none. */
     suspend fun openPage(source: String?, target: String, bookUrl: String? = null): SentenceTranslator?
 
@@ -130,6 +146,17 @@ interface TranslateFeature {
             book: suspend () -> BookFacts?,
             bookUrl: String?,
         ) = Unit
+
+        @Composable
+        override fun LookupTranslation(
+            word: String,
+            declared: List<String>,
+            source: String?,
+            target: String?,
+            onPairChange: (String?, String?) -> Unit,
+        ) {
+            Text(stringResource(R.string.translation_not_set_up))
+        }
 
         override suspend fun openPage(source: String?, target: String, bookUrl: String?): SentenceTranslator? = null
 

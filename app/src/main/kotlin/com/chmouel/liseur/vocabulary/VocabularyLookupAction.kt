@@ -49,7 +49,6 @@ import kotlinx.coroutines.launch
 internal fun VocabularyLookupAction(
     repository: VocabularyRepository,
     lookup: VocabularyLookup,
-    autoSave: Boolean,
     definition: String?,
     translationLanguage: String?,
 ) {
@@ -62,16 +61,13 @@ internal fun VocabularyLookupAction(
     var busy by remember(lookup) { mutableStateOf(false) }
     var savedId by remember(lookup) { mutableStateOf<Long?>(null) }
     var confirmRemove by remember(lookup) { mutableStateOf(false) }
-    var handled by remember(lookup) { mutableStateOf(false) }
 
-    fun save(existingOnly: Boolean = false) {
+    fun save() {
         if (busy) return
         busy = true
-        if (!existingOnly) handled = true
         scope.launch {
             try {
-                savedId = repository.collect(lookup, definition, translationLanguage, existingOnly = existingOnly)
-                if (savedId != null) handled = true
+                savedId = repository.collect(lookup, definition, translationLanguage)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -82,9 +78,6 @@ internal fun VocabularyLookupAction(
         }
     }
 
-    LaunchedEffect(autoSave, lookup) {
-        if (!handled && (autoSave || lookup.occurrence != null)) save(existingOnly = !autoSave)
-    }
     LaunchedEffect(savedId, definition, translationLanguage) {
         val id = savedId ?: return@LaunchedEffect
         try {
@@ -164,7 +157,6 @@ internal fun VocabularyLookupAction(
                     confirmRemove = false
                     val id = current?.id ?: savedId
                     if (id != null) {
-                        handled = true
                         busy = true
                         scope.launch {
                             try {

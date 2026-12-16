@@ -260,6 +260,20 @@ enum class DefinitionTarget(val id: String) {
     }
 }
 
+/** Which pane the word lookup sheet opens on, after the reader's last choice. */
+enum class WordLookupMode(val id: String) {
+    TRANSLATION("translation"),
+    DEFINITION("definition"),
+    ;
+
+    companion object {
+        val Default = TRANSLATION
+
+        fun fromId(id: String?): WordLookupMode =
+            entries.firstOrNull { it.id == id } ?: Default
+    }
+}
+
 /**
  * Settings that belong to the app rather than to a book.
  *
@@ -425,7 +439,9 @@ data class AppSettings(
     val vendorRefresh: Boolean = false,
     val definitionTarget: DefinitionTarget = DefinitionTarget.Default,
     val dictionaryLookupEnabled: Boolean = false,
-    val vocabularyAutoSave: Boolean = true,
+    val wordLookupMode: WordLookupMode = WordLookupMode.Default,
+    val wordLookupTranslationSource: String? = null,
+    val wordLookupTranslationTarget: String? = null,
     val vocabularySaveContext: Boolean = true,
     val vocabularyNewLimit: Int = 20,
     val vocabularyReviewLimit: Int = 0,
@@ -671,7 +687,9 @@ class AppSettingsRepository(
         val VENDOR_REFRESH = booleanPreferencesKey("vendor_refresh")
         val DEFINITION_TARGET = stringPreferencesKey("definition_target")
         val DICTIONARY_ENABLED = booleanPreferencesKey("dictionary_lookup_enabled")
-        val VOCABULARY_AUTO_SAVE = booleanPreferencesKey("vocabulary_auto_save")
+        val WORD_LOOKUP_MODE = stringPreferencesKey("word_lookup_mode")
+        val WORD_LOOKUP_TRANSLATION_SOURCE = stringPreferencesKey("word_lookup_translation_source")
+        val WORD_LOOKUP_TRANSLATION_TARGET = stringPreferencesKey("word_lookup_translation_target")
         val VOCABULARY_SAVE_CONTEXT = booleanPreferencesKey("vocabulary_save_context")
         val VOCABULARY_NEW_LIMIT = intPreferencesKey("vocabulary_new_limit")
         val VOCABULARY_REVIEW_LIMIT = intPreferencesKey("vocabulary_review_limit")
@@ -809,7 +827,9 @@ class AppSettingsRepository(
             vendorRefresh = p[Keys.VENDOR_REFRESH] ?: false,
             definitionTarget = DefinitionTarget.fromId(p[Keys.DEFINITION_TARGET]),
             dictionaryLookupEnabled = p[Keys.DICTIONARY_ENABLED] ?: false,
-            vocabularyAutoSave = p[Keys.VOCABULARY_AUTO_SAVE] ?: true,
+            wordLookupMode = WordLookupMode.fromId(p[Keys.WORD_LOOKUP_MODE]),
+            wordLookupTranslationSource = p[Keys.WORD_LOOKUP_TRANSLATION_SOURCE]?.let(TranslationLanguages::of),
+            wordLookupTranslationTarget = p[Keys.WORD_LOOKUP_TRANSLATION_TARGET]?.let(TranslationLanguages::of),
             vocabularySaveContext = p[Keys.VOCABULARY_SAVE_CONTEXT] ?: true,
             vocabularyNewLimit = p[Keys.VOCABULARY_NEW_LIMIT] ?: 20,
             vocabularyReviewLimit = p[Keys.VOCABULARY_REVIEW_LIMIT] ?: 0,
@@ -1106,8 +1126,17 @@ class AppSettingsRepository(
         store.edit { it[Keys.DEFINITION_TARGET] = target.id }
     }
 
-    suspend fun setVocabularyAutoSave(enabled: Boolean) {
-        store.edit { it[Keys.VOCABULARY_AUTO_SAVE] = enabled }
+    suspend fun setWordLookupMode(mode: WordLookupMode) {
+        store.edit { it[Keys.WORD_LOOKUP_MODE] = mode.id }
+    }
+
+    suspend fun setWordLookupTranslationPair(source: String?, target: String?) {
+        store.edit {
+            if (source.isNullOrBlank()) it.remove(Keys.WORD_LOOKUP_TRANSLATION_SOURCE)
+            else it[Keys.WORD_LOOKUP_TRANSLATION_SOURCE] = source
+            if (target.isNullOrBlank()) it.remove(Keys.WORD_LOOKUP_TRANSLATION_TARGET)
+            else it[Keys.WORD_LOOKUP_TRANSLATION_TARGET] = target
+        }
     }
 
     suspend fun setVocabularySaveContext(enabled: Boolean) {
@@ -1654,7 +1683,10 @@ internal val APP_BACKUP_TYPES = mapOf(
     "dictionary_on_long_press" to BackupValueType.BOOLEAN,
     "dictionary_lookup_enabled" to BackupValueType.BOOLEAN, "dictionary_base_url" to BackupValueType.STRING,
     DICTIONARY_ALT_LANGUAGE_NAME to BackupValueType.STRING,
-    "vocabulary_auto_save" to BackupValueType.BOOLEAN, "vocabulary_save_context" to BackupValueType.BOOLEAN,
+    "word_lookup_mode" to BackupValueType.STRING,
+    "word_lookup_translation_source" to BackupValueType.STRING,
+    "word_lookup_translation_target" to BackupValueType.STRING,
+    "vocabulary_save_context" to BackupValueType.BOOLEAN,
     "vocabulary_new_limit" to BackupValueType.INT, "vocabulary_review_limit" to BackupValueType.INT,
     "upload_policy" to BackupValueType.STRING, "stats_range" to BackupValueType.STRING,
     "weekly_goal_minutes" to BackupValueType.INT,

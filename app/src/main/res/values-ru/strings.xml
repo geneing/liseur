@@ -2585,7 +2585,6 @@
     <string name="vocabulary_good">Хорошо</string>
     <string name="vocabulary_easy">Легко</string>
     <string name="vocabulary_help">Сохраняйте незнакомые слова вместе с предложениями, в которых они встретились. При повторении старайтесь вспомнить значение, прежде чем открыть ответ. Сложные слова появляются раньше, а знакомые — реже.\n\nЕжедневное напоминание присылает уведомление, если есть слова для повторения. Нажмите на него, чтобы открыть словарь.\n\nЧтобы учить слова в Anki, выберите в словаре «%1$s». Импортируйте файл в AnkiDroid на Android или в Anki на компьютере.</string>
-    <string name="vocabulary_auto_save">Автоматически сохранять просмотренные слова</string>
     <string name="vocabulary_save_context">Сохранять предложение</string>
     <string name="vocabulary_unlimited">Введите 0, чтобы снять ограничение.</string>
     <string name="vocabulary_new_limit">Новых слов в день</string>
@@ -2599,7 +2598,6 @@
     <string name="vocabulary_import_failed">Не удалось импортировать этот файл словаря.</string>
     <string name="vocabulary_delete_detail">Слово, сохранённые отрывки и история повторений будут удалены.</string>
     <string name="vocabulary_book_count">Сохранено слов: %1$d</string>
-    <string name="vocabulary_auto_save_detail">Из внешнего словаря сохраняются только слово и отрывок.</string>
     <string name="vocabulary_saved">Сохранено в словаре</string>
     <string name="vocabulary_selection_too_long">Выберите слово или короткое выражение.</string>
     <string name="vocabulary_reminders">Ежедневное напоминание о повторении</string>

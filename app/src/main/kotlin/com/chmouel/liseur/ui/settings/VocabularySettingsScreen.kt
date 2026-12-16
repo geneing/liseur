@@ -110,14 +110,6 @@ internal fun VocabularySettingsScreen(
             ) {
                 SettingsGroup(stringResource(R.string.settings_dictionary)) {
                     SwitchRow(
-                        title = stringResource(R.string.vocabulary_auto_save),
-                        subtitle = stringResource(R.string.vocabulary_auto_save_detail),
-                        checked = settings.vocabularyAutoSave,
-                        onCheckedChange = { scope.launch { preferences.setVocabularyAutoSave(it) } },
-                        modifier = Modifier.settingsAnchor(SettingsEntries.VocabularyAutoSave),
-                    )
-                    RowDivider()
-                    SwitchRow(
                         title = stringResource(R.string.vocabulary_save_context),
                         subtitle = null,
                         checked = settings.vocabularySaveContext,

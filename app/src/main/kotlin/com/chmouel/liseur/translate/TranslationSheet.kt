@@ -369,7 +369,7 @@ private fun Translation(
 }
 
 /** What fills the space under the original. */
-private sealed interface Body {
+internal sealed interface Body {
     data object Busy : Body
     data class Text(val text: String) : Body
 
@@ -387,7 +387,7 @@ private sealed interface Body {
 }
 
 @Composable
-private fun notDownloaded(source: String, target: String, hasDownloads: Boolean, onDownload: () -> Unit): Body =
+internal fun notDownloaded(source: String, target: String, hasDownloads: Boolean, onDownload: () -> Unit): Body =
     if (hasDownloads) {
         Body.Message(
             stringResource(R.string.translation_not_downloaded, source, target),
@@ -399,14 +399,14 @@ private fun notDownloaded(source: String, target: String, hasDownloads: Boolean,
     }
 
 @Composable
-private fun unsupported(source: String, target: String, onSettings: (Boolean) -> Unit): Body = Body.Message(
+internal fun unsupported(source: String, target: String, onSettings: (Boolean) -> Unit): Body = Body.Message(
     stringResource(R.string.translation_unsupported, source, target),
     stringResource(R.string.translation_choose_service),
     onAction = { onSettings(false) },
 )
 
 @Composable
-private fun failure(
+internal fun failure(
     error: TranslationError,
     name: String,
     source: String,
@@ -434,7 +434,7 @@ private fun failure(
 }
 
 @Composable
-private fun BodyContent(body: Body) {
+internal fun BodyContent(body: Body) {
     when (body) {
         Body.Busy -> Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -510,7 +510,7 @@ private fun Original(passage: String) {
 private fun readingStyle(style: TextStyle): TextStyle = style.copy(fontFamily = MaterialTheme.typography.titleLarge.fontFamily)
 
 @Composable
-private fun LanguageRow(
+internal fun LanguageRow(
     sourceTag: String?,
     targetTag: String?,
     sourceName: String,

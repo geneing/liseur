@@ -191,10 +191,6 @@ object SettingsEntries {
     val VocabularySettings = entry(
         "vocabulary_settings", Route.ReadingNavigation, R.string.vocabulary_title, section = R.string.settings_dictionary,
     )
-    val VocabularyAutoSave = entry(
-        "vocabulary_auto_save", Route.VocabularySettings, R.string.vocabulary_auto_save,
-        R.string.vocabulary_auto_save_detail, R.string.settings_dictionary,
-    )
     val VocabularyContext = entry(
         "vocabulary_context", Route.VocabularySettings, R.string.vocabulary_save_context, section = R.string.settings_dictionary,
     )

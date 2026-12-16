@@ -77,33 +77,35 @@ class AppSettingsRepositoryTest {
     }
 
     @Test
-    fun `vocabulary autosave defaults on and a saved opt out survives backup`() = runTest {
-        assertTrue(AppSettings().vocabularyAutoSave)
-        val repo = AppSettingsRepository(store("vocabulary-autosave.preferences_pb"))
-        assertTrue(repo.settings.first().vocabularyAutoSave)
-        assertFalse(repo.settings.first().dictionaryLookupEnabled)
+    fun `word lookup opens on translation and remembers its mode and language pair`() = runTest {
+        val repo = AppSettingsRepository(store("word-lookup.preferences_pb"))
+        assertEquals(WordLookupMode.TRANSLATION, repo.settings.first().wordLookupMode)
+        assertNull(repo.settings.first().wordLookupTranslationSource)
+        assertNull(repo.settings.first().wordLookupTranslationTarget)
 
-        repo.setVocabularyAutoSave(false)
-        assertFalse(repo.settings.first().vocabularyAutoSave)
-        val restored = AppSettingsRepository(store("vocabulary-autosave-restored.preferences_pb"))
+        repo.setWordLookupMode(WordLookupMode.DEFINITION)
+        repo.setWordLookupTranslationPair("fr", "en")
+        val restored = AppSettingsRepository(store("word-lookup-restored.preferences_pb"))
         restored.restoreBackupValues(repo.backupValues())
-        assertFalse(restored.settings.first().vocabularyAutoSave)
+        val settings = restored.settings.first()
+        assertEquals(WordLookupMode.DEFINITION, settings.wordLookupMode)
+        assertEquals("fr", settings.wordLookupTranslationSource)
+        assertEquals("en", settings.wordLookupTranslationTarget)
     }
 
     @Test
     fun `vocabulary settings restore within bounds and leave reminders device local`() = runTest {
         val source = AppSettingsRepository(store("vocabulary-source.preferences_pb"))
-        source.setVocabularyAutoSave(true)
         source.setVocabularySaveContext(false)
         source.setVocabularyLimits(12, 45)
         source.setVocabularyReminders(true)
         val backup = source.backupValues()
         assertFalse(backup.has("vocabulary_reminders"))
+        assertFalse(backup.has("vocabulary_auto_save"))
 
         val destination = AppSettingsRepository(store("vocabulary-restored.preferences_pb"))
         destination.restoreBackupValues(backup)
         val restored = destination.settings.first()
-        assertTrue(restored.vocabularyAutoSave)
         assertFalse(restored.vocabularySaveContext)
         assertEquals(12, restored.vocabularyNewLimit)
         assertEquals(45, restored.vocabularyReviewLimit)

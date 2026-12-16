@@ -2334,7 +2334,6 @@
     <string name="vocabulary_good">良好</string>
     <string name="vocabulary_easy">简单</string>
     <string name="vocabulary_help">保存生词时，可以一并保留原句。复习时，先试着想起词义，再显示答案。较难的词会更早出现，记住的词则会隔更久再复习。\n\n开启每日复习提醒后，有生词待复习时会收到通知。点按通知即可打开生词本。\n\n如果想用 Anki 学习，请在生词本中选择“%1$s”。将文件导入 Android 上的 AnkiDroid，或电脑上的 Anki。</string>
-    <string name="vocabulary_auto_save">自动保存查过的词</string>
     <string name="vocabulary_save_context">保存例句</string>
     <string name="vocabulary_unlimited">输入 0 表示不限数量。</string>
     <string name="vocabulary_new_limit">每日新词上限</string>
@@ -2348,7 +2347,6 @@
     <string name="vocabulary_import_failed">无法导入此生词文件。</string>
     <string name="vocabulary_delete_detail">生词、保存的原文和复习记录将被删除。</string>
     <string name="vocabulary_book_count">已保存 %1$d 个生词</string>
-    <string name="vocabulary_auto_save_detail">使用外部词典时只保存生词和原文。</string>
     <string name="vocabulary_saved">已加入生词本</string>
     <string name="vocabulary_selection_too_long">请选择单词或短语。</string>
     <string name="vocabulary_reminders">每日复习提醒</string>

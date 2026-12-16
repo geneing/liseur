@@ -2486,7 +2486,6 @@
     <string name="vocabulary_good">Bom</string>
     <string name="vocabulary_easy">Fácil</string>
     <string name="vocabulary_help">Salve palavras desconhecidas com a frase em que você as encontrou. Ao revisar, tente lembrar o significado antes de mostrar a resposta. Palavras difíceis voltam mais cedo e as que você lembra aparecem com menos frequência.\n\nO lembrete diário envia uma notificação quando há palavras para revisar. Toque nela para abrir o vocabulário.\n\nPara estudar no Anki, escolha “%1$s” no vocabulário. Importe o arquivo no AnkiDroid para Android ou no Anki no computador.</string>
-    <string name="vocabulary_auto_save">Salvar consultas automaticamente</string>
     <string name="vocabulary_save_context">Salvar a frase</string>
     <string name="vocabulary_unlimited">Digite 0 para remover o limite.</string>
     <string name="vocabulary_new_limit">Palavras novas por dia</string>
@@ -2500,7 +2499,6 @@
     <string name="vocabulary_import_failed">Não foi possível importar este arquivo de vocabulário.</string>
     <string name="vocabulary_delete_detail">A palavra, os trechos salvos e o histórico de revisão serão removidos.</string>
     <string name="vocabulary_book_count">Palavras salvas: %1$d</string>
-    <string name="vocabulary_auto_save_detail">Com dicionários externos, só a palavra e o trecho são salvos.</string>
     <string name="vocabulary_saved">Salva no vocabulário</string>
     <string name="vocabulary_selection_too_long">Selecione uma palavra ou expressão curta.</string>
     <string name="vocabulary_reminders">Lembrete diário de revisão</string>

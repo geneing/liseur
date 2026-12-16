@@ -2429,7 +2429,6 @@
     <string name="vocabulary_good">Gut</string>
     <string name="vocabulary_easy">Einfach</string>
     <string name="vocabulary_help">Speichere unbekannte Wörter mit dem Satz, in dem du sie gefunden hast. Versuche beim Wiederholen, dich an die Bedeutung zu erinnern, bevor du die Antwort anzeigst. Schwierige Wörter kommen früher dran, vertraute Wörter seltener.\n\nDie tägliche Erinnerung schickt dir eine Benachrichtigung, wenn Wörter zur Wiederholung anstehen. Tippe darauf, um den Vokabeltrainer zu öffnen.\n\nWenn du mit Anki lernen möchtest, wähle „%1$s“ im Vokabeltrainer. Importiere die Datei in AnkiDroid auf Android oder in Anki auf deinem Computer.</string>
-    <string name="vocabulary_auto_save">Nachgeschlagene Wörter automatisch speichern</string>
     <string name="vocabulary_save_context">Satz speichern</string>
     <string name="vocabulary_unlimited">0 bedeutet unbegrenzt.</string>
     <string name="vocabulary_new_limit">Neue Wörter pro Tag</string>
@@ -2443,7 +2442,6 @@
     <string name="vocabulary_import_failed">Diese Vokabeldatei konnte nicht importiert werden.</string>
     <string name="vocabulary_delete_detail">Das Wort, seine Textstellen und sein Lernverlauf werden entfernt.</string>
     <string name="vocabulary_book_count">Gespeicherte Wörter: %1$d</string>
-    <string name="vocabulary_auto_save_detail">Bei externen Wörterbüchern werden nur Wort und Textstelle gespeichert.</string>
     <string name="vocabulary_saved">Als Vokabel gespeichert</string>
     <string name="vocabulary_selection_too_long">Wähle ein Wort oder einen kurzen Ausdruck.</string>
     <string name="vocabulary_reminders">Tägliche Lernerinnerung</string>

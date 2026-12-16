@@ -453,6 +453,15 @@ internal class ServiceTranslate(
     ) = TranslationSheet(this, passage, declared, onDismiss, onTranslatePage, book, bookUrl)
 
     @Composable
+    override fun LookupTranslation(
+        word: String,
+        declared: List<String>,
+        source: String?,
+        target: String?,
+        onPairChange: (String?, String?) -> Unit,
+    ) = WordTranslationPanel(this, word, declared, source, target, onPairChange)
+
+    @Composable
     override fun PageBar(
         translator: SentenceTranslator,
         state: PageTranslationState,

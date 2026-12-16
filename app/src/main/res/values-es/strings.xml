@@ -2417,7 +2417,6 @@
     <string name="vocabulary_good">Bien</string>
     <string name="vocabulary_easy">Fácil</string>
     <string name="vocabulary_help">Guarda las palabras desconocidas con la oración en la que las encontraste. Al repasar, intenta recordar el significado antes de mostrar la respuesta. Las palabras difíciles reaparecen antes y las que recuerdas, con menos frecuencia.\n\nEl recordatorio diario te avisa si hay palabras pendientes de repaso. Toca la notificación para abrir el vocabulario.\n\nPara estudiar en Anki, elige «%1$s» en el vocabulario. Importa el archivo en AnkiDroid para Android o en Anki en tu ordenador.</string>
-    <string name="vocabulary_auto_save">Guardar las consultas automáticamente</string>
     <string name="vocabulary_save_context">Guardar la oración</string>
     <string name="vocabulary_unlimited">Escribe 0 para quitar el límite.</string>
     <string name="vocabulary_new_limit">Palabras nuevas al día</string>
@@ -2431,7 +2430,6 @@
     <string name="vocabulary_import_failed">No se pudo importar este archivo de vocabulario.</string>
     <string name="vocabulary_delete_detail">Se eliminarán la palabra, sus pasajes y su historial de repaso.</string>
     <string name="vocabulary_book_count">Palabras guardadas: %1$d</string>
-    <string name="vocabulary_auto_save_detail">Con un diccionario externo solo se guardan la palabra y el pasaje.</string>
     <string name="vocabulary_saved">Guardada en el vocabulario</string>
     <string name="vocabulary_selection_too_long">Selecciona una palabra o una frase corta.</string>
     <string name="vocabulary_reminders">Recordatorio diario de repaso</string>

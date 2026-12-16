@@ -157,6 +157,7 @@ import com.chmouel.liseur.data.db.AnnotationKind
 import com.chmouel.liseur.data.db.BookAnnotation
 import com.chmouel.liseur.data.settings.BrightnessSlot
 import com.chmouel.liseur.data.settings.DefinitionTarget
+import com.chmouel.liseur.data.settings.WordLookupMode
 import com.chmouel.liseur.data.settings.brightnessSlotFor
 import com.chmouel.liseur.reader.annotations.BookmarkRibbon
 import com.chmouel.liseur.reader.annotations.DECORATION_GROUP
@@ -921,9 +922,15 @@ internal fun ReaderScreen(
     val vocabulary = context.container.vocabulary
     val vocabularyBookId = bookUrl ?: readAloud?.bookId.orEmpty()
     val vocabularyPrefs = context.container.appSettings
-    val autoSaveVocabularyNow by remember(vocabularyPrefs) {
-        vocabularyPrefs.settings.map { it.vocabularyAutoSave }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = false)
+    val wordLookupModeNow by remember(vocabularyPrefs) {
+        vocabularyPrefs.settings.map { it.wordLookupMode }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = WordLookupMode.Default)
+    val wordLookupTranslationSourceNow by remember(vocabularyPrefs) {
+        vocabularyPrefs.settings.map { it.wordLookupTranslationSource }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val wordLookupTranslationTargetNow by remember(vocabularyPrefs) {
+        vocabularyPrefs.settings.map { it.wordLookupTranslationTarget }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
     val saveVocabularyContextNow by remember(vocabularyPrefs) {
         vocabularyPrefs.settings.map { it.vocabularySaveContext }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = true)
@@ -5412,18 +5419,6 @@ internal fun ReaderScreen(
                 }
                 DefinitionTarget.EXTERNAL_APP -> {
                     context.lookUpExternally(query.word, dictionary.baseUrl)
-                    effectScope.launch {
-                        try {
-                            vocabulary.collect(
-                                VocabularyLookup(query.word, language, occurrence), null, null,
-                                existingOnly = !autoSaveVocabularyNow,
-                            )
-                        } catch (error: kotlinx.coroutines.CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            Toast.makeText(context, R.string.vocabulary_error, Toast.LENGTH_SHORT).show()
-                        }
-                    }
                 }
             }
         }
@@ -6110,7 +6105,17 @@ internal fun ReaderScreen(
                 DefinitionSheet(
                     word = query.word,
                     vocabularyAction = { definition, translationLanguage ->
-                        VocabularyLookupAction(vocabulary, vocabularyLookup, autoSaveVocabularyNow, definition, translationLanguage)
+                        VocabularyLookupAction(vocabulary, vocabularyLookup, definition, translationLanguage)
+                    },
+                    mode = wordLookupModeNow,
+                    onModeChange = { mode ->
+                        effectScope.launch { vocabularyPrefs.setWordLookupMode(mode) }
+                    },
+                    translation = translate,
+                    translationSource = wordLookupTranslationSourceNow,
+                    translationTarget = wordLookupTranslationTargetNow,
+                    onTranslationPairChange = { source, target ->
+                        effectScope.launch { vocabularyPrefs.setWordLookupTranslationPair(source, target) }
                     },
                     fallbackWords = DefinitionQuery(query.word, definitionLanguage).fallbackWords(),
                     languages = remember(definitionLanguage, selectedDefinitionLanguage != null) {
