@@ -29,8 +29,7 @@ data class ReadAloudUi(
     val translated: Boolean = false,
     /** Whether the book is split into several resources, so a chapter skip has somewhere to go. */
     val chapters: Boolean = false,
-    /** True when advancing silently by WPM timer with no voice attached. */
-    val silent: Boolean = false,
+    val audiobook: com.chmouel.liseur.audiobook.AudioPlayback? = null,
 )
 
 /**
@@ -76,6 +75,8 @@ enum class ReadAloudNotice {
     /** The book could not be read aloud from there. */
     Unavailable,
 
+    AudiobookUnavailable,
+
     /** A sentence of a translated book could not be translated; paused on it until retried or skipped. */
     TranslationFailed,
 }
@@ -94,6 +95,9 @@ interface ReadAloudFeature {
     /** Whether the chosen voice is set up, so a book can be read aloud at all. */
     val configured: StateFlow<Boolean>
 
+    @Composable
+    fun voiceSourceLabel(): String? = null
+
     /** The session in progress, whichever book it is reading. */
     val session: StateFlow<ReadAloudUi?>
 
@@ -108,22 +112,6 @@ interface ReadAloudFeature {
 
     val notices: SharedFlow<ReadAloudBookNotice>
 
-    /** Whether Focus Reading overlay is enabled for playback. */
-    val focusMode: StateFlow<Boolean>
-
-    fun setFocusMode(enabled: Boolean) = Unit
-
-    /**
-     * Starts silent sentence-by-sentence playback from [selection] with no
-     * TTS engine or voice configuration required.
-     */
-    fun startSilent(handle: OpenBookHandle, selection: Locator, reader: Intent, translation: SpeechTranslation? = null) {
-        translation?.translations?.release()
-    }
-
-    /** Switches the active session between voice synthesis and silent WPM progression. */
-    fun setAudioEnabled(enabled: Boolean) = Unit
-
     /**
      * Reads [handle]'s book aloud from the sentence [selection] starts in,
      * ending any other session. The session takes its own hold on the book;
@@ -131,6 +119,8 @@ interface ReadAloudFeature {
      * [translation], whose hold the session takes over and lets go of when
      * it ends, the book is read in translation.
      */
+    fun startRecording(handle: OpenBookHandle, reader: Intent, start: com.chmouel.liseur.audiobook.AudioStart) = Unit
+
     fun start(handle: OpenBookHandle, selection: Locator, reader: Intent, translation: SpeechTranslation? = null)
 
     /**
@@ -181,9 +171,6 @@ interface ReadAloudFeature {
      */
     fun pause()
 
-    /** Pauses silent and focused sessions when the reader leaves the foreground. */
-    fun pauseForBackground(bookId: String) = Unit
-
     /** Plays on; after a failure, from the sentence that failed. */
     fun resume()
     fun stop()
@@ -231,6 +218,7 @@ interface ReadAloudFeature {
         away: Boolean,
         onReturnToVoice: () -> Unit,
         onReadFromHere: (() -> Unit)?,
+        onChooseNarration: (() -> Unit)?,
         modifier: Modifier,
         start: (Locator, SpeechTranslation?) -> Unit,
     )
@@ -242,7 +230,6 @@ interface ReadAloudFeature {
         override val starting: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
         override val problem: StateFlow<ReadAloudProblem?> = MutableStateFlow<ReadAloudProblem?>(null).asStateFlow()
         override val notices: SharedFlow<ReadAloudBookNotice> = MutableSharedFlow<ReadAloudBookNotice>().asSharedFlow()
-        override val focusMode: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
 
         override fun start(handle: OpenBookHandle, selection: Locator, reader: Intent, translation: SpeechTranslation?) {
             translation?.translations?.release()
@@ -268,6 +255,7 @@ interface ReadAloudFeature {
             away: Boolean,
             onReturnToVoice: () -> Unit,
             onReadFromHere: (() -> Unit)?,
+            onChooseNarration: (() -> Unit)?,
             modifier: Modifier,
             start: (Locator, SpeechTranslation?) -> Unit,
         ) = Unit

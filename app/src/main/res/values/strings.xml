@@ -458,6 +458,18 @@
     <string name="download_format_hint">Remembered for every book from this catalog.</string>
     <string name="download_format_epub" translatable="false">EPUB</string>
     <string name="download_format_kepub" translatable="false">Kobo EPUB</string>
+    <string name="mobile_download_question">Use mobile data?</string>
+    <string name="mobile_download_explanation">Always allowing mobile data also starts queued downloads. You can change this in Settings → Library.</string>
+    <string name="mobile_download_once">Download once using mobile data</string>
+    <string name="mobile_download_always">Always allow mobile data</string>
+    <string name="mobile_download_wait">Wait for Wi-Fi</string>
+    <string name="mobile_downloads">Allow mobile data for audiobooks</string>
+    <string name="mobile_downloads_detail">When off, audiobook downloads start and resume only on Wi-Fi.</string>
+    <string name="audio_notifications_title">Show download progress?</string>
+    <string name="audio_notifications_reason">Audiobooks download in the background, even when you close Liseur. Allow notifications to see progress and pause or resume downloads without reopening the app.</string>
+    <string name="audio_notifications_allow">Allow notifications</string>
+    <string name="download_waiting_wifi">Waiting for Wi-Fi</string>
+    <string name="book_downloads">Book downloads</string>
     <string name="cancel_download">Cancel download</string>
     <string name="server_credentials_lost">Sign in to your book server again.</string>
 
@@ -1540,6 +1552,21 @@
     <string name="reader_menu_read_aloud_detail">Listen with text-to-speech</string>
     <string name="read_aloud_pause">Pause reading aloud</string>
     <string name="read_aloud_resume">Resume reading aloud</string>
+    <string name="reader_menu_narration_detail">Audiobook or text-to-speech</string>
+    <string name="audiobook">Audiobook</string>
+    <string name="audiobook_remove">Remove audiobook from this device?</string>
+    <string name="audiobook_download_progress">%1$d%% · %2$s of %3$s</string>
+    <string name="audiobook_finishing">Finishing…</string>
+    <string name="audiobook_download_failed">Download failed</string>
+    <string name="audiobook_backward">Skip back</string>
+    <string name="audiobook_forward">Skip forward</string>
+    <string name="audiobook_choose">Choose audiobook</string>
+    <string name="audiobook_loading">Loading audiobook</string>
+    <string name="audiobook_here">Listen from here</string>
+    <string name="audiobook_begin">Play from the beginning</string>
+    <string name="audiobook_next">Next matched passage</string>
+    <string name="audiobook_no_map">Audio only. No verified transcript for this edition.</string>
+    <string name="audiobook_unavailable">Audiobook unavailable</string>
     <string name="read_aloud_resume_listening">Resume listening</string>
     <string name="read_aloud_stop">Stop reading aloud</string>
     <string name="read_aloud_notice_network">%1$s could not be reached. Paused.</string>
@@ -2556,11 +2583,16 @@
     <string name="companion_as_of">As of %1$s</string>
     <string name="focus_reading_title">Focus reading</string>
     <string name="focus_reading_menu_detail">Read one sentence at a time</string>
+    <string name="focus_reading_exit">Exit focus reading</string>
     <string name="focus_reading_enable">Turn on focus reading</string>
     <string name="focus_reading_disable">Turn off focus reading</string>
     <string name="focus_reading_enable_audio">Turn on voice</string>
     <string name="focus_reading_mute_audio">Switch to silent reading</string>
     <string name="focus_reading_speed">Reading speed</string>
+    <string name="focus_reading_slower">Decrease speed</string>
+    <string name="focus_reading_faster">Increase speed</string>
+    <string name="focus_reading_play">Start auto-advance</string>
+    <string name="focus_reading_pause">Pause auto-advance</string>
     <string name="focus_reading_wpm_value">%1$d wpm</string>
     <string name="focus_reading_manual">Manual</string>
     <string name="focus_reading_auto">Auto</string>

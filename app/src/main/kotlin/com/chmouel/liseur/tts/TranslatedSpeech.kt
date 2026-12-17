@@ -1,11 +1,10 @@
 package com.chmouel.liseur.tts
 
+import com.chmouel.liseur.reader.SentenceTokenizer
 import com.chmouel.liseur.translate.SentenceTranslations
 import com.chmouel.liseur.translate.TranslationError
 import org.readium.r2.shared.ExperimentalReadiumApi
 import org.readium.r2.shared.util.Language
-import org.readium.r2.shared.util.tokenizer.DefaultTextContentTokenizer
-import org.readium.r2.shared.util.tokenizer.TextUnit
 
 /**
  * A book read aloud in translation: the translations it shares with the
@@ -33,8 +32,6 @@ class TranslatedSpeech(
     private val translations: SentenceTranslations,
     private val sentences: (String) -> List<String>,
     private val pieces: (String) -> List<String>,
-    private val sourceSentenceRanges: (String) -> List<IntRange> = { emptyList() },
-    private val targetSentenceRanges: (String) -> List<IntRange> = { emptyList() },
 ) {
     suspend fun prepare(key: SpeechKey, previous: String?): List<String> {
         val place = key.place ?: throw TranslationError.Failed("the sentence has no place in the book")
@@ -56,20 +53,6 @@ class TranslatedSpeech(
         return pieces(text)
     }
 
-    /** Reuses an accepted page-group translation when it maps cleanly to the focused sentence. */
-    suspend fun prepareFocused(key: SpeechKey, previous: String?): List<String> {
-        val place = key.place ?: throw TranslationError.Failed("the sentence has no place in the book")
-        val identity = translations.translator.answering()
-        if (key.translationIdentity != null && key.translationIdentity != identity) throw TranslationError.Changed()
-        val accepted = translations.acceptedContaining(place, identity) ?: return prepare(key, previous)
-        val sourceRanges = sourceSentenceRanges(accepted.source.text)
-        val targetRanges = targetSentenceRanges(accepted.translated.text)
-        val index = sourceRanges.indexOf(accepted.offset until accepted.offset + place.text.length)
-        if (index < 0 || targetRanges.size != sourceRanges.size) return prepare(key, previous)
-        val range = targetRanges[index]
-        return pieces(accepted.translated.text.substring(range))
-    }
-
     @OptIn(ExperimentalReadiumApi::class)
     companion object {
         /** [text] in [language] cut into sentences, one each, as the page cuts them. */
@@ -84,7 +67,7 @@ class TranslatedSpeech(
         fun piecesOf(text: String, language: Language?, max: Int = BoundedSentenceTokenizer.MAX_LENGTH): List<String> {
             if (text.length <= max) return listOf(text)
             val ranges = BoundedSentenceTokenizer(
-                DefaultTextContentTokenizer(TextUnit.Sentence, language),
+                SentenceTokenizer(language),
                 maxLength = max,
             ).tokenize(text)
             val pieces = mutableListOf<String>()

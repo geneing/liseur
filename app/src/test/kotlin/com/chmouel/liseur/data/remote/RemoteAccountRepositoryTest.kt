@@ -2,6 +2,7 @@ package com.chmouel.liseur.data.remote
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.chmouel.liseur.audiobook.AudioStorage
 import com.chmouel.liseur.data.calibre.CredentialCipher
 import com.chmouel.liseur.data.db.AnnotationSync
 import com.chmouel.liseur.data.db.Book
@@ -953,6 +954,7 @@ class RemoteAccountRepositoryTest {
         sessionRefusalDao = db.sessionRefusalDao(),
         sessionTransmissionDao = db.sessionTransmissionDao(),
         remoteStatsDao = db.remoteStatsDao(),
+        rekeyAudio = AudioStorage(ApplicationProvider.getApplicationContext())::rekey,
         setups = mapOf(ServerKind.LISEUR_SYNC to liseurSyncSetup),
     )
 
@@ -994,6 +996,24 @@ class RemoteAccountRepositoryTest {
     }
 
     @Test
+    fun `reconnecting keeps both sets of recordings when the new account key already has downloads`() = runTest {
+        val repository = fullRepository(db.remoteServerDao(), UpgradingLiseurSync())
+        repository.connectLiseurSync(BASE, "ada", "pw")
+        val original = db.remoteServerDao().get()!!.accountKey
+        val files = AudioStorage(ApplicationProvider.getApplicationContext()).files
+        val source = files.directory(original, "story").resolve("snapshot")
+        val target = files.directory("liseursync|$BASE|acc-1", "story").resolve("snapshot")
+        files.save(source, { true }) { it.resolve("0").writeText("original") }
+        files.save(target, { true }) { it.resolve("0").writeText("existing") }
+
+        repository.connectLiseurSync(BASE, "ada", "pw")
+
+        assertEquals(original, db.remoteServerDao().get()!!.accountKey)
+        assertEquals("original", source.resolve("0").readText())
+        assertEquals("existing", target.resolve("0").readText())
+    }
+
+    @Test
     fun `a destination occupied only by transmission evidence is not overwritten during rekey`() = runTest {
         val repository = fullRepository(db.remoteServerDao(), UpgradingLiseurSync())
         repository.connectLiseurSync(BASE, "ada", "pw")
@@ -1006,6 +1026,64 @@ class RemoteAccountRepositoryTest {
         repository.connectLiseurSync(BASE, "ada", "pw")
         assertEquals(original, db.remoteServerDao().get()!!.accountKey)
         assertEquals("{}", db.sessionTransmissionDao().get(destination, id)!!.payload)
+    }
+
+    @Test
+    fun `disconnecting and switching accounts cancel retiring account downloads without cancelling same-account reconnects`() = runTest {
+        val cancelled = mutableListOf<String>()
+        val removal = BookRemoval(
+            db.bookDao(),
+            db.readingSessionDao(),
+            db.syncPeerStateDao(),
+            db.workIdentityDao(),
+            db.readingProgressDao(),
+            db.annotationDao(),
+            db.annotationSyncDao(),
+        )
+        val repo = RemoteAccountRepository(
+            dao = db.remoteServerDao(),
+            bookDao = db.bookDao(),
+            progressDao = db.readingProgressDao(),
+            bookRemoval = removal,
+            seriesExtraDao = db.seriesExtraDao(),
+            setups = mapOf(
+                ServerKind.KOMGA to object : ServerSetup {
+                    override suspend fun connect(
+                        rawUrl: String,
+                        credentials: RemoteCredentials,
+                        allowHttp: Boolean,
+                    ): SetupResult {
+                        val key = (credentials as RemoteCredentials.ApiKey).key
+                        return SetupResult.Success(
+                            ServerCapabilities(
+                                baseUrl = rawUrl,
+                                canDownload = true,
+                                accountId = key,
+                                displayName = key,
+                            ),
+                        )
+                    }
+                },
+            ),
+            cancelAccountDownloads = { cancelled += it },
+        )
+
+        assertTrue(repo.connectKomga(BASE, "alice") is SetupResult.Success)
+        val aliceKey = db.remoteServerDao().get()!!.accountKey
+        assertEquals(emptyList<String>(), cancelled)
+
+        // Same-account reconnect does not cancel downloads.
+        assertTrue(repo.connectKomga(BASE, "alice") is SetupResult.Success)
+        assertEquals(emptyList<String>(), cancelled)
+
+        // Switching to another account cancels the retiring account's downloads.
+        assertTrue(repo.connectKomga(BASE, "bob") is SetupResult.Success)
+        val bobKey = db.remoteServerDao().get()!!.accountKey
+        assertEquals(listOf(aliceKey), cancelled)
+
+        // Disconnecting cancels the disconnecting account's downloads.
+        repo.disconnect()
+        assertEquals(listOf(aliceKey, bobKey), cancelled)
     }
 
     private fun repository(

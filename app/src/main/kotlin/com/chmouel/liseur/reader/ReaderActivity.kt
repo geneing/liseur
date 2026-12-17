@@ -238,7 +238,7 @@ class ReaderActivity : FragmentActivity() {
             }
         }
         lifecycleScope.launch {
-            container.readAloud.session.map { it != null && !it.silent }.distinctUntilChanged().collect {
+            container.readAloud.session.map { it != null }.distinctUntilChanged().collect {
                 readingAloud = it
                 // Paused, nothing is playing, so the keys would otherwise set the ringer.
                 volumeControlStream = if (it) AudioManager.STREAM_MUSIC else AudioManager.USE_DEFAULT_STREAM_TYPE
@@ -685,6 +685,19 @@ class ReaderActivity : FragmentActivity() {
                                     onPageTurnerChanged = { pageTurner = it },
                                     onChromeVisibleChanged = { chromeVisible = it },
                                     onFocusReadingActiveChanged = { focusReadingActive = it },
+                                    focusReadingStateFlow = viewModel.focusReadingState,
+                                    onFocusReadingAction = remember {
+                                        ReaderFocusReadingActions(
+                                            start = viewModel::startFocusReading,
+                                            stop = viewModel::stopFocusReading,
+                                            step = viewModel::stepFocusReading,
+                                            play = viewModel::playFocusReading,
+                                            pause = viewModel::pauseFocusReading,
+                                            pauseForBackground = viewModel::pauseFocusReadingForBackground,
+                                            setAutoAdvance = viewModel::setFocusReadingAutoAdvance,
+                                            stepWpm = viewModel::stepFocusReadingWpm,
+                                        )
+                                    },
                                     onPrefsAction = remember {
                                         ReaderPrefsActions(
                                             setFont = viewModel::setFont,
@@ -808,21 +821,32 @@ class ReaderActivity : FragmentActivity() {
                                                     translation,
                                                 )
                                             },
-                                            startSilent = { locator, translation ->
-                                                viewModel.startFocusReading(
-                                                    locator,
-                                                    intent(this@ReaderActivity, open.url.toString(), open.id),
-                                                    translation,
-                                                )
-                                            },
                                             awaitingCapture = viewModel::listenedPlaceAwaitingCapture,
-                                            captured = viewModel::listenedPlaceCaptured,
+                                            captured = { locator ->
+                                                viewModel.listenedPlaceCaptured(locator)
+                                                val playing = container.readAloud.session.value
+                                                val recording = playing?.takeIf { it.bookId == open.id }?.audiobook?.recording
+                                                if (recording != null) {
+                                                    val json = viewModel.prepareLocator(locator).toJSON().toString()
+                                                    container.readingPositions.afterQueuedWrites {
+                                                        container.database.readingProgressDao().get(open.id)
+                                                            ?.takeIf { it.locatorJson == json }
+                                                            ?.let { container.audioStorage.captured(recording, it.positionRevision) }
+                                                    }
+                                                }
+                                            },
                                             continueListening = {
                                                 viewModel.continueListening(
                                                     intent(this@ReaderActivity, open.url.toString(), open.id),
                                                 )
                                             },
                                             unblocked = viewModel.readAloudUnblocked,
+                                            recordings = { container.recordings(open.id, playback = true) },
+                                            restoreTime = { container.restoreRecording(open.id, it) },
+                                            resumeTime = container.audioStorage::resume,
+                                            startRecording = { start ->
+                                                viewModel.startRecording(start, intent(this@ReaderActivity, open.url.toString(), open.id))
+                                            },
                                         )
                                     },
                                     translate = container.translate,

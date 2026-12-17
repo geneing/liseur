@@ -6,6 +6,8 @@ import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.chmouel.liseur.container
 import com.chmouel.liseur.data.settings.AppSettings
 import com.chmouel.liseur.data.settings.AppSettingsRepository
 import com.chmouel.liseur.data.settings.ReaderTheme
@@ -83,13 +85,12 @@ internal class SpeechReadAloud(
 ) : ReadAloudFeature {
 
     private val scope = MainScope()
-    private val mutableCurrent = MutableStateFlow<ReadAloudSession?>(null)
+    private val mutableCurrent = MutableStateFlow<NarrationSession?>(null)
 
     /** The session in progress, for the service. */
-    val current: StateFlow<ReadAloudSession?> = mutableCurrent.asStateFlow()
+    val current: StateFlow<NarrationSession?> = mutableCurrent.asStateFlow()
 
     private var startingJob: Job? = null
-    private var audioSwitchJob: Job? = null
     private var startingBookId: String? = null
     private var startingToken: Any? = null
 
@@ -106,8 +107,8 @@ internal class SpeechReadAloud(
             reading()?.takeIf { it.service == service }?.session?.choice?.value?.language
     }
 
-    /** The session in progress, with the service it reads with (null when silent), the language its book declares and whose address or key it holds. */
-    private class Reading(val session: ReadAloudSession, val service: SpeechService?, val book: BookLanguage, val owner: String?)
+    /** The session in progress, with the service it reads with, the language its book declares and whose address or key it holds. */
+    private class Reading(val session: ReadAloudSession, val service: SpeechService, val book: BookLanguage, val owner: String?)
 
     private var reading: Reading? = null
 
@@ -115,7 +116,7 @@ internal class SpeechReadAloud(
 
     /** The voice and language the session reads [bookId] with, which the settings may no longer hold. */
     fun sessionChoice(bookId: String): Flow<VoicePick?> = mutableCurrent.flatMapLatest { session ->
-        if (session?.handle?.bookId == bookId) session.choice else flowOf(null)
+        if (session is ReadAloudSession && session.handle.bookId == bookId) session.choice else flowOf(null)
     }
 
     private val mutablePending = MutableStateFlow<PendingChoice?>(null)
@@ -143,7 +144,6 @@ internal class SpeechReadAloud(
             restartWanted(startingBookId)
             startingJob?.cancel()
         }
-        audioSwitchJob?.cancel()
         reading()?.takeIf { it.owner == owner }?.session?.let {
             restartWanted(it.handle.bookId)
             it.stop()
@@ -198,7 +198,6 @@ internal class SpeechReadAloud(
                 if (pending != null && pending.service != chosen) {
                     restartWanted(pending.bookId)
                     startingJob?.cancel()
-                    audioSwitchJob?.cancel()
                 }
             }
         }
@@ -212,7 +211,7 @@ internal class SpeechReadAloud(
         }
         scope.launch {
             mutableCurrent.flatMapLatest { s ->
-                s?.played?.map { failedWhenPlayed -> s to failedWhenPlayed } ?: emptyFlow()
+                (s as? ReadAloudSession)?.played?.map { failedWhenPlayed -> s to failedWhenPlayed } ?: emptyFlow()
             }.collect { (session, failedWhenPlayed) ->
                 mutableProblem.value = ReadAloudProblems.playingNow(
                     mutableProblem.value,
@@ -223,6 +222,10 @@ internal class SpeechReadAloud(
             }
         }
     }
+
+    @Composable
+    override fun voiceSourceLabel(): String? =
+        service.collectAsStateWithLifecycle(initialValue = null).value?.sourceLabel()
 
     override val configured: StateFlow<Boolean> =
         service.flatMapLatest { it.configured }.stateIn(scope, SharingStarted.Eagerly, false)
@@ -245,34 +248,6 @@ internal class SpeechReadAloud(
 
     private val mutableNotices = MutableSharedFlow<ReadAloudBookNotice>(extraBufferCapacity = 8)
     override val notices: SharedFlow<ReadAloudBookNotice> = mutableNotices.asSharedFlow()
-
-    override val focusMode: StateFlow<Boolean> = settings.settings
-        .map { it.readAloudFocusMode }
-        .distinctUntilChanged()
-        .stateIn(scope, SharingStarted.Eagerly, false)
-
-    override fun setFocusMode(enabled: Boolean) {
-        val session = mutableCurrent.value
-        if (!enabled && session?.silent?.value == true) stop() else session?.setFocusMode(enabled)
-        scope.launch { settings.setReadAloudFocusMode(enabled) }
-    }
-
-    /** Silent Focus Reading pace in words per minute, one of [FocusReadingSpeed.STEPS]. */
-    val focusWpm: StateFlow<Int> = settings.settings
-        .map { FocusReadingSpeed.of(it.focusReadingWpm) }
-        .distinctUntilChanged()
-        .stateIn(scope, SharingStarted.Eagerly, FocusReadingSpeed.DEFAULT_WPM)
-
-    val focusAutoAdvance: StateFlow<Boolean> = settings.settings
-        .map { it.focusReadingAutoAdvance }
-        .distinctUntilChanged()
-        .stateIn(scope, SharingStarted.Eagerly, false)
-
-    suspend fun setFocusWpm(wpm: Int) = settings.setFocusReadingWpm(FocusReadingSpeed.of(wpm))
-
-    fun setFocusAutoAdvance(enabled: Boolean) {
-        scope.launch { settings.setFocusReadingAutoAdvance(enabled) }
-    }
 
     private fun onProblemEvent(event: ReadAloudProblems.Event) {
         mutableProblem.value = ReadAloudProblems.next(mutableProblem.value, event)
@@ -298,100 +273,10 @@ internal class SpeechReadAloud(
     }
 
     override fun translation(bookId: String): SpeechTranslation? =
-        mutableCurrent.value?.takeIf { it.handle.bookId == bookId }?.translation?.takeIf { it.translations.open }
+        (mutableCurrent.value as? ReadAloudSession)?.takeIf { it.handle.bookId == bookId }?.translation?.takeIf { it.translations.open }
 
     override fun start(handle: OpenBookHandle, selection: Locator, reader: Intent, translation: SpeechTranslation?) =
         start(handle, selection, reader, translation, restoring = null)
-
-    override fun startSilent(handle: OpenBookHandle, selection: Locator, reader: Intent, translation: SpeechTranslation?) {
-        stop()
-        paused?.forget()
-        onProblemEvent(ReadAloudProblems.Event.Started(handle.bookId))
-        if (!handle.acquire()) {
-            translation?.translations?.release()
-            return
-        }
-        val book = if (translation != null) {
-            SpeechLanguage.normalize(translation.target)?.let(BookLanguage::Known) ?: BookLanguage.Missing
-        } else {
-            SpeechLanguage.ofBook(handle.publication.metadata.languages)
-        }
-        val session = ReadAloudSession(
-            application = application,
-            handle = handle,
-            reader = reader,
-            voice = null,
-            language = null,
-            sentencesPerRequest = currentSettings.value.readAloudSentencesPerRequest,
-            speed = { speed.value },
-            wpm = focusWpm,
-            autoAdvance = focusAutoAdvance,
-            focusReading = true,
-            checkpoints = checkpoints,
-            onNotice = { reportNotice(handle.bookId, it) },
-            onEnded = { ended -> if (mutableCurrent.value === ended) mutableCurrent.value = null },
-            onChapterEnded = { setSleepTimer(null) },
-            onPaused = ::pausedAt,
-            translation = translation,
-            contextConfiguration = ::contextConfiguration,
-        )
-        reading = Reading(session, service = null, book = book, owner = null)
-        mutableCurrent.value = session
-        session.start(selection, play = true)
-    }
-
-    override fun setAudioEnabled(enabled: Boolean) {
-        audioSwitchJob?.cancel()
-        val currentReading = reading() ?: return
-        val session = currentReading.session
-        if (!enabled) {
-            if (session.silent.value) return
-            if (mutablePending.value?.bookId == session.handle.bookId) {
-                mutablePending.value = null
-            }
-            reading = Reading(session, service = null, book = currentReading.book, owner = null)
-            paused?.forget(session.handle.bookId)
-            session.switchToSilent()
-            return
-        }
-        if (!session.silent.value) return
-        audioSwitchJob = scope.launch {
-            val s = settings.settings.first()
-            val service = serviceOf(s)
-            noticeLabel = service.label
-            noticeHost = service.noticeName(s)
-            val book = currentReading.book
-            val catalogue = service.catalogue(s) ?: run {
-                notSetUp(session.handle.bookId)
-                return@launch
-            }
-            val pick = when (val resolved = VoiceResolver.resolve(book, catalogue, s.voicePreferences)) {
-                is VoiceResolution.Resolved -> resolved.pick
-                is VoiceResolution.NeedsChoice -> ask(PendingChoice(session.handle.bookId, service, book, resolved.reason))
-            }
-            val current = settings.settings.first()
-            if (serviceOf(current) != service) return@launch
-            val owner = service.owner(current)
-            val voice = service.directedVoice(
-                current,
-                pick.voice,
-                bookPreferences?.get(session.handle.bookId)?.narrationDirection.orEmpty(),
-            ) ?: run {
-                notSetUp(session.handle.bookId)
-                return@launch
-            }
-            if (reading()?.session !== session) return@launch
-            reading = Reading(session, service = service, book = book, owner = owner)
-            try {
-                startService()
-            } catch (_: RuntimeException) {
-                reading = Reading(session, service = null, book = book, owner = null)
-                reportNotice(session.handle.bookId, ReadAloudNotice.Output)
-                return@launch
-            }
-            session.switchVoice(voice, pick.language)
-        }
-    }
 
     override fun restorePaused(
         handle: OpenBookHandle,
@@ -423,6 +308,7 @@ internal class SpeechReadAloud(
         stop()
         // Reading anything else from here on: the pause left before is over.
         if (restoring == null) {
+            application.container.readingPositions.afterQueuedWrites { application.container.audioStorage.dismiss() }
             paused?.forget()
             onProblemEvent(ReadAloudProblems.Event.Started(handle.bookId))
         }
@@ -476,9 +362,6 @@ internal class SpeechReadAloud(
                     language = pick.language,
                     sentencesPerRequest = current.readAloudSentencesPerRequest,
                     speed = { speed.value },
-                    wpm = focusWpm,
-                    autoAdvance = focusAutoAdvance,
-                    focusReading = current.readAloudFocusMode,
                     checkpoints = checkpoints,
                     onNotice = { reportNotice(handle.bookId, it, report) },
                     onEnded = { ended -> if (mutableCurrent.value === ended) mutableCurrent.value = null },
@@ -588,20 +471,44 @@ internal class SpeechReadAloud(
         ).also { heldRestart = it }
     }
 
-    override fun pause() {
-        mutableCurrent.value?.pause()
+    override fun startRecording(handle: OpenBookHandle, reader: Intent, start: com.chmouel.liseur.audiobook.AudioStart) {
+        if (!start.play && (mutableCurrent.value != null || startingJob?.isActive == true)) return
+        if (!handle.acquire()) return
+        stop()
+        paused?.forget()
+        reading = null
+        dismissProblem()
+        val active = try {
+            AudiobookSession(application, handle, reader, start, checkpoints, speed,
+                onChapterEnded = { setSleepTimer(null) },
+                onFailure = { mutableNotices.tryEmit(ReadAloudBookNotice(handle.bookId, ReadAloudNotice.AudiobookUnavailable)) },
+                onEnded = { if (mutableCurrent.value === it) mutableCurrent.value = null },
+            )
+        } catch (_: RuntimeException) {
+            handle.release()
+            mutableNotices.tryEmit(ReadAloudBookNotice(handle.bookId, ReadAloudNotice.Output))
+            return
+        }
+        mutableCurrent.value = active
+        try {
+            startService()
+            active.start()
+        } catch (_: RuntimeException) {
+            if (!start.play) return active.putAway()
+            active.stop()
+            mutableNotices.tryEmit(ReadAloudBookNotice(handle.bookId, ReadAloudNotice.Output))
+        }
     }
 
-    override fun pauseForBackground(bookId: String) {
-        val session = mutableCurrent.value ?: return
-        if (session.handle.bookId == bookId && (session.silent.value || session.focusMode)) session.pause()
+    override fun pause() {
+        mutableCurrent.value?.pause()
     }
 
     private fun pausedAt(session: ReadAloudSession, heard: Locator?) {
         val paused = paused ?: return
         val bookId = session.handle.bookId
         if (heard == null) return paused.forget(bookId)
-        val choice = session.choice.value ?: return
+        val choice = session.choice.value
         paused.paused(bookId, heard.toJSON().toString(), choice.voice, choice.language)
     }
 
@@ -632,7 +539,7 @@ internal class SpeechReadAloud(
     private fun applySleepTimer(timer: SleepTimer?) {
         sleeping?.cancel()
         mutableSleepTimer.value = timer
-        mutableCurrent.value?.playback?.stopAtChapterEnd(timer == SleepTimer.EndOfChapter)
+        mutableCurrent.value?.stopAtChapterEnd(timer == SleepTimer.EndOfChapter)
         if (timer !is SleepTimer.Timed) return
         sleeping = scope.launch {
             // Measured on the clock that counts deep sleep, which a delay alone does not.
@@ -648,8 +555,8 @@ internal class SpeechReadAloud(
 
     override fun resume() {
         val session = mutableCurrent.value ?: return
-        // The service may have been destroyed under a paused voice session.
-        if (!session.silent.value) startService()
+        // The service may have been destroyed under a paused session.
+        startService()
         session.resume()
     }
 
@@ -661,7 +568,6 @@ internal class SpeechReadAloud(
 
     override fun stop() {
         startingJob?.cancel()
-        audioSwitchJob?.cancel()
         setSleepTimer(null)
         // The wait for the voice ends with the tap, not whenever the cancelled
         // start gets to run its finally.
@@ -671,11 +577,7 @@ internal class SpeechReadAloud(
 
     /** [stop], because a setting changed what reading needs. */
     private fun stopForSettings() {
-        audioSwitchJob?.cancel()
-        if (mutableCurrent.value?.silent?.value == true && startingJob?.isActive != true) {
-            onProblemEvent(ReadAloudProblems.Event.SettingsChanged)
-            return
-        }
+        if (mutableCurrent.value is AudiobookSession) return
         restartWanted(startingBookId)
         restartWanted(mutableCurrent.value?.handle?.bookId)
         stop()
@@ -712,7 +614,6 @@ internal class SpeechReadAloud(
     /** Gives up starting [bookId] while its language or voice is being asked, leaving its place as it was. */
     override fun cancelChoice(bookId: String) {
         if (startingBookId == bookId) startingJob?.cancel()
-        if (mutablePending.value?.bookId == bookId) audioSwitchJob?.cancel()
     }
 
     /**
@@ -804,31 +705,13 @@ internal class SpeechReadAloud(
             }
             return true
         }
-        val currentReading = reading()?.takeIf {
-            it.session === sheet.session && (it.service == null || it.service == sheet.service)
-        } ?: return true
+        val currentReading = reading()?.takeIf { it.session === sheet.session && it.service == sheet.service } ?: return true
         val currentSettings = settings.settings.first()
-        val service = currentReading.service ?: sheet.service
-        if (serviceOf(currentSettings) != service) return false
-        if (currentReading.session.choice.value == pick && !directionChanged && currentReading.service != null) return true
+        if (serviceOf(currentSettings) != currentReading.service) return false
+        if (currentReading.session.choice.value == pick && !directionChanged) return true
         val switch = ++switches
-        val chosen = service.directedVoice(currentSettings, voice, direction) ?: return true
-        if (reading() !== currentReading || switches != switch) return true
-        val activeReading = if (currentReading.service == null) {
-            val attached = Reading(currentReading.session, service, currentReading.book, service.owner(currentSettings))
-            reading = attached
-            try {
-                startService()
-            } catch (_: RuntimeException) {
-                reading = Reading(currentReading.session, service = null, book = currentReading.book, owner = null)
-                reportNotice(currentReading.session.handle.bookId, ReadAloudNotice.Output)
-                return true
-            }
-            attached
-        } else {
-            currentReading
-        }
-        if (reading() === activeReading && switches == switch) activeReading.session.switchVoice(chosen, tag)
+        val chosen = currentReading.service.directedVoice(currentSettings, voice, direction) ?: return true
+        if (reading() === currentReading && switches == switch) currentReading.session.switchVoice(chosen, tag)
         return true
     }
 
@@ -883,8 +766,8 @@ internal class SpeechReadAloud(
     private suspend fun switchVoice() {
         onProblemEvent(ReadAloudProblems.Event.SettingsChanged)
         val reading = reading() ?: return
-        val service = reading.service ?: return
-        val language = reading.session.choice.value?.language ?: return
+        val service = reading.service
+        val language = reading.session.choice.value.language
         val switch = ++switches
         val s = settings.settings.first()
         if (serviceOf(s) != service) return
@@ -969,9 +852,10 @@ internal class SpeechReadAloud(
         away: Boolean,
         onReturnToVoice: () -> Unit,
         onReadFromHere: (() -> Unit)?,
+        onChooseNarration: (() -> Unit)?,
         modifier: Modifier,
         start: (Locator, SpeechTranslation?) -> Unit,
-    ) = ReadAloudPlayer(this, bookId, theme, controls, away, onReturnToVoice, onReadFromHere, modifier, start)
+    ) = ReadAloudPlayer(this, bookId, theme, controls, away, onReturnToVoice, onReadFromHere, onChooseNarration, modifier, start)
 }
 
 private const val SLEEP_CHECK_MS = 30_000L

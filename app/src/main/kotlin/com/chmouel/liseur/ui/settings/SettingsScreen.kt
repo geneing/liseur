@@ -105,6 +105,8 @@ fun SettingsScreen(
     onThemeMode: (ThemeMode) -> Unit,
     onDynamicColor: (Boolean) -> Unit,
     onLibraryScope: (LibraryScope) -> Unit = {},
+    onMobileDownloads: (Boolean) -> Unit,
+    mobileDownloads: Boolean,
     onLibraryLayout: (LibraryLayout) -> Unit = {},
     /** A few of the reader's books, whose covers fill the style previews. */
     books: List<Book> = emptyList(),
@@ -389,6 +391,14 @@ fun SettingsScreen(
                             { ConnectionStatusBadge(label = badge.label, tone = badge.tone) }
                         },
                         modifier = Modifier.settingsAnchor(SettingsEntries.ServerAccount),
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        title = stringResource(R.string.mobile_downloads),
+                        subtitle = stringResource(R.string.mobile_downloads_detail),
+                        checked = mobileDownloads,
+                        onCheckedChange = onMobileDownloads,
+                        modifier = Modifier.settingsAnchor(SettingsEntries.MobileDownloads),
                     )
                 }
 

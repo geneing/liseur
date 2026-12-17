@@ -174,7 +174,10 @@ class RemoteAccountRepository(
      * Shared lock serialized with any mutually exclusive external
      * library-sync backend across deactivation and server publication.
      */
+    private val forgetAudio: suspend (String) -> Unit = {},
+    private val rekeyAudio: suspend (String, String) -> Boolean = { _, _ -> true },
     private val switchCoordinator: LibrarySyncSwitchCoordinator = LibrarySyncSwitchCoordinator(),
+    private val cancelAccountDownloads: suspend (String) -> Unit = {},
 ) {
     val server: Flow<RemoteServer?> = dao.observe()
 
@@ -246,9 +249,11 @@ class RemoteAccountRepository(
     }
 
     private suspend fun restoreBackupLocked(server: RemoteServer?) {
+        var retiredAccount: String? = null
         changingAccount {
             inTransaction {
                 val previous = dao.get()
+                retiredAccount = previous?.accountKey
                 retireForAccountSwitch()
                 if (server == null) dao.delete() else dao.upsert(server.copy(
                     catalogCursor = null,
@@ -260,6 +265,7 @@ class RemoteAccountRepository(
             val restored = dao.get()
             if (restored == null) bookOrbit?.clear() else adoptBookOrbit(restored)
         }
+        retiredAccount?.let { cancelAccountDownloads(it) }
     }
 
     suspend fun credentials(): RemoteCredentials? = dao.get()?.credentials
@@ -610,11 +616,12 @@ class RemoteAccountRepository(
         syncOnlyUser: String?,
         speaksForKosync: Boolean,
     ) {
+        var retiredAccount: String? = null
         switchCoordinator.withSwitchLock {
             beforeMainServerChange()
             changingAccount {
                 inTransaction {
-                    storeLocked(
+                    retiredAccount = storeLocked(
                         ServerKind.CUSTOM,
                         credentials,
                         capabilities,
@@ -632,6 +639,7 @@ class RemoteAccountRepository(
                 }
             }
         }
+        retiredAccount?.let { cancelAccountDownloads(it) }
     }
 
     private suspend fun connect(
@@ -686,10 +694,12 @@ class RemoteAccountRepository(
         credentials: RemoteCredentials,
         capabilities: ServerCapabilities,
     ) {
+        var retiredAccount: String? = null
         switchCoordinator.withSwitchLock {
             beforeMainServerChange()
-            changingAccount { inTransaction { storeLocked(kind, credentials, capabilities) } }
+            changingAccount { inTransaction { retiredAccount = storeLocked(kind, credentials, capabilities) } }
         }
+        retiredAccount?.let { cancelAccountDownloads(it) }
         relinkUploads()
     }
 
@@ -714,7 +724,7 @@ class RemoteAccountRepository(
          * server. That name is the account here.
          */
         signedInAs: String? = null,
-    ) {
+    ): String? {
         val username = signedInAs ?: when (credentials) {
             is RemoteCredentials.Basic -> credentials.username
             is RemoteCredentials.ApiKey -> capabilities.displayName
@@ -794,7 +804,8 @@ class RemoteAccountRepository(
             }
         val existing = stored?.takeIf { sameAccount }
 
-        if (stored != null && !sameAccount) retireForAccountSwitch()
+        val retiredAccount = stored?.takeIf { !sameAccount }?.accountKey
+        if (retiredAccount != null) retireForAccountSwitch()
         // A pairing the new server cannot host goes with the switch,
         // rather than sitting there invisibly. Here rather than when the
         // reader starts connecting, because an attempt that fails leaves
@@ -896,6 +907,7 @@ class RemoteAccountRepository(
             )
         }
         adoptBookOrbit(written)
+        return retiredAccount
     }
 
     /**
@@ -1012,8 +1024,8 @@ class RemoteAccountRepository(
         // everything else is still under the old one. Counting it would
         // read that as somebody else's state and refuse the move for
         // good; it is written over harmlessly if the move runs again.
-        if (occupied > 0) {
-            Log.w(TAG, "Not moving sync state to a key that already has $occupied rows; keeping the old key")
+        if (occupied > 0 || !rekeyAudio(from, to)) {
+            Log.w(TAG, "Keeping the old sync key because the destination is occupied or audio could not move")
             return next.copy(liseurAccountId = existing.liseurAccountId)
         }
         peerStateDao?.rekeyPeer(from, to)
@@ -1084,22 +1096,28 @@ class RemoteAccountRepository(
      * Asking for the password again is better than looking connected
      * while every request quietly fails.
      */
-    suspend fun forgetUnreadableAccount(): Boolean = changingAccount {
-        val server = dao.get() ?: return@changingAccount false
-        if (server.needsLiseurSyncPairing || server.credentials != null) return@changingAccount false
-        // Through the same door as a disconnect. This used to drop the
-        // row on its own, which left every scrap of per-account state
-        // behind — work names, sync agreements, a cursor — for whoever
-        // paired next to inherit.
-        inTransaction {
-            forgetSyncPeer(server)
-            // Same reason as a disconnect: nothing will trigger account
-            // retirement for the books that stay, so a choice they still
-            // owed this account must not travel to the next one.
-            progressDao.retireStatusDebt()
-            dao.delete()
+    suspend fun forgetUnreadableAccount(): Boolean {
+        var retiredAccount: String? = null
+        val forgotten = changingAccount {
+            val server = dao.get() ?: return@changingAccount false
+            if (server.needsLiseurSyncPairing || server.credentials != null) return@changingAccount false
+            // Through the same door as a disconnect. This used to drop the
+            // row on its own, which left every scrap of per-account state
+            // behind — work names, sync agreements, a cursor — for whoever
+            // paired next to inherit.
+            inTransaction {
+                retiredAccount = server.accountKey
+                forgetSyncPeer(server)
+                // Same reason as a disconnect: nothing will trigger account
+                // retirement for the books that stay, so a choice they still
+                // owed this account must not travel to the next one.
+                progressDao.retireStatusDebt()
+                dao.delete()
+            }
+            true
         }
-        true
+        retiredAccount?.let { cancelAccountDownloads(it) }
+        return forgotten
     }
 
     /** Sets the Kobo sync token by hand when it could not be picked up. */
@@ -1136,9 +1154,11 @@ class RemoteAccountRepository(
         // with. Best effort: a server that cannot be reached must not
         // stop the reader from disconnecting.
         runCatching { bookOrbit?.close() }
+        var retiredAccount: String? = null
         changingAccount {
             inTransaction {
                 val retiringServer = dao.get()
+                retiredAccount = retiringServer?.accountKey
                 val preservedStubs = if (preserveHistoryStubs) {
                     bookDao.remoteNotDownloadedPreservedStubs()
                 } else {
@@ -1168,6 +1188,7 @@ class RemoteAccountRepository(
                 dao.delete()
             }
         }
+        retiredAccount?.let { cancelAccountDownloads(it) }
     }
 
     /**
@@ -1180,7 +1201,7 @@ class RemoteAccountRepository(
      * them again whenever the reader wants one.
      */
     suspend fun retireStarterShelf(): Boolean {
-        var retired = false
+        var retiredAccount: String? = null
         changingAccount {
             inTransaction {
                 val server = dao.get()?.takeIf(GutenbergBrowse::isStarterShelf) ?: return@inTransaction
@@ -1202,6 +1223,7 @@ class RemoteAccountRepository(
                         positionSyncedAt = null,
                         syncToken = null,
                     ).also { dao.upsert(it) }
+                retiredAccount = server.accountKey
                 forgetSyncPeer(server)
                 bookRemoval.deleteRemoteNotDownloaded()
                 // An OPDS remote id is the catalog root's fingerprint, then the entry id's
@@ -1213,10 +1235,10 @@ class RemoteAccountRepository(
                 bookOrbitBindingDao?.clearOrphans()
                 seriesExtraDao.clear()
                 dao.delete()
-                retired = true
             }
         }
-        return retired
+        retiredAccount?.let { cancelAccountDownloads(it) }
+        return retiredAccount != null
     }
 
     /**
@@ -1267,6 +1289,7 @@ class RemoteAccountRepository(
             bookOrbit?.clear()
         }
         if (server.kind != ServerKind.LISEUR_SYNC) return
+        forgetAudio(server.accountKey)
         peerStateDao?.forgetPeer(server.accountKey)
         furthestDao?.forgetPeer(server.accountKey)
         identityDao?.forgetPeerAliases(server.accountKey)

@@ -18,11 +18,6 @@ class ReaderReadAloud(
      */
     val start: (Locator, SpeechTranslation?) -> Unit,
     /**
-     * Starts silent Focus Reading from the sentence the locator starts in,
-     * requiring no TTS engine or voice configuration.
-     */
-    val startSilent: (Locator, SpeechTranslation?) -> Unit = { _, _ -> },
-    /**
      * The place listening last saved, while it still waits for the page
      * to be measured for BookOrbit; null when there is nothing to measure.
      */
@@ -36,6 +31,10 @@ class ReaderReadAloud(
     val continueListening: suspend () -> Unit = {},
     /** Emits when read aloud is unblocked by any BookOrbit choice or catch-up. */
     val unblocked: Flow<Unit> = flowOf(Unit),
+    val recordings: () -> Flow<List<com.chmouel.liseur.data.remote.Recording>> = { flowOf(emptyList()) },
+    val restoreTime: suspend (com.chmouel.liseur.data.remote.Recording) -> Long? = { null },
+    val resumeTime: (com.chmouel.liseur.data.remote.Recording) -> Long? = { null },
+    val startRecording: (com.chmouel.liseur.audiobook.AudioStart) -> Unit = {},
 )
 
 /**

@@ -465,7 +465,7 @@ data class AppSettings(
     val unsettledReadAloudServers: Set<String> = emptySet(),
     val readAloudSpeed: Float = 1f,
     val readAloudFocusMode: Boolean = false,
-    val focusReadingWpm: Int = com.chmouel.liseur.tts.FocusReadingSpeed.DEFAULT_WPM,
+    val focusReadingWpm: Int = com.chmouel.liseur.reader.focus.FocusReadingSpeed.DEFAULT_WPM,
     val focusReadingAutoAdvance: Boolean = false,
     val readAloudSentencesPerRequest: Int = 1,
     val readAloudSentenceBreakMillis: Int = DEFAULT_SENTENCE_BREAK_MILLIS,
@@ -859,8 +859,8 @@ class AppSettingsRepository(
             unsettledReadAloudServers = p[ServerSettings.READ_ALOUD_UNSETTLED].orEmpty(),
             readAloudSpeed = p[Keys.READ_ALOUD_SPEED] ?: 1f,
             readAloudFocusMode = p[Keys.READ_ALOUD_FOCUS_MODE] ?: false,
-            focusReadingWpm = com.chmouel.liseur.tts.FocusReadingSpeed.of(
-                p[Keys.FOCUS_READING_WPM] ?: com.chmouel.liseur.tts.FocusReadingSpeed.DEFAULT_WPM,
+            focusReadingWpm = com.chmouel.liseur.reader.focus.FocusReadingSpeed.of(
+                p[Keys.FOCUS_READING_WPM] ?: com.chmouel.liseur.reader.focus.FocusReadingSpeed.DEFAULT_WPM,
             ),
             focusReadingAutoAdvance = p[Keys.FOCUS_READING_AUTO_ADVANCE] ?: false,
             readAloudSentencesPerRequest = (p[Keys.READ_ALOUD_SENTENCES_PER_REQUEST] ?: 1)
@@ -1599,7 +1599,7 @@ class AppSettingsRepository(
     }
 
     suspend fun setFocusReadingWpm(wpm: Int) {
-        store.edit { it[Keys.FOCUS_READING_WPM] = com.chmouel.liseur.tts.FocusReadingSpeed.of(wpm) }
+        store.edit { it[Keys.FOCUS_READING_WPM] = com.chmouel.liseur.reader.focus.FocusReadingSpeed.of(wpm) }
     }
 
     suspend fun setFocusReadingAutoAdvance(enabled: Boolean) {
