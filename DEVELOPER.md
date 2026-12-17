@@ -109,6 +109,26 @@ keytool -genkeypair -v -keystore /path/to/your.p12 -storetype PKCS12 \
   -alias liseur -keyalg RSA -keysize 4096 -validity 10950
 ```
 
+### Google Drive sign-in in debug builds
+
+Drive authorization carries no client ID or secret: Play Services
+matches the app by `(packageName, SHA-1)`
+([ADR-0078](docs/adr/0078-google-drive-sync.md)). The registered
+clients cover the release key, so the Play build connects but a
+debug-signed build fails instantly — the account picker closes with
+"Could not authorize Google Drive" and the Play Services log says the
+application "is not registered to use OAuth2.0". For local Drive
+testing, register an Android OAuth client for each package you sign
+in with (`com.chmouel.liseur`, `com.chmouel.liseur.dev`) carrying your
+debug key's fingerprint:
+
+```bash
+keytool -list -v -keystore ~/.android/debug.keystore \
+  -alias androiddebugkey -storepass android | grep SHA1
+```
+
+Registration takes a few minutes to reach Play Services.
+
 ## Personal ratings and reviews
 
 Ratings and reviews are independent fields kept beyond file removal. Sync
