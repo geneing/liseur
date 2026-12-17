@@ -158,6 +158,7 @@ import com.chmouel.liseur.data.db.BookAnnotation
 import com.chmouel.liseur.data.settings.BrightnessSlot
 import com.chmouel.liseur.data.settings.DefinitionTarget
 import com.chmouel.liseur.data.settings.WordLookupMode
+import com.chmouel.liseur.data.settings.AppSettingsRepository
 import com.chmouel.liseur.data.settings.brightnessSlotFor
 import com.chmouel.liseur.reader.annotations.BookmarkRibbon
 import com.chmouel.liseur.reader.annotations.DECORATION_GROUP
@@ -929,18 +930,11 @@ internal fun ReaderScreen(
     val vocabulary = context.container.vocabulary
     val vocabularyBookId = bookUrl ?: readAloud?.bookId.orEmpty()
     val vocabularyPrefs = context.container.appSettings
-    val wordLookupModeNow by remember(vocabularyPrefs) {
-        vocabularyPrefs.settings.map { it.wordLookupMode }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = WordLookupMode.Default)
-    val wordLookupTranslationSourceNow by remember(vocabularyPrefs) {
-        vocabularyPrefs.settings.map { it.wordLookupTranslationSource }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = null)
-    val wordLookupTranslationTargetNow by remember(vocabularyPrefs) {
-        vocabularyPrefs.settings.map { it.wordLookupTranslationTarget }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = null)
-    val saveVocabularyContextNow by remember(vocabularyPrefs) {
-        vocabularyPrefs.settings.map { it.vocabularySaveContext }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = true)
+    val vocabularyPrefsState = rememberVocabularyPrefs(vocabularyPrefs)
+    val wordLookupModeNow = vocabularyPrefsState.wordLookupMode
+    val wordLookupTranslationSourceNow = vocabularyPrefsState.translationSource
+    val wordLookupTranslationTargetNow = vocabularyPrefsState.translationTarget
+    val saveVocabularyContextNow = vocabularyPrefsState.saveContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // The device's languages may have been downloaded while the reader was away.
     LaunchedEffect(translate, lifecycle) {
@@ -6788,6 +6782,30 @@ internal fun ReaderScreen(
         imageViewerOpen = viewedImage != null,
     )
 }
+
+@Composable
+private fun rememberVocabularyPrefs(prefs: AppSettingsRepository): VocabularyPrefsState {
+    val wordLookupMode by remember(prefs) {
+        prefs.settings.map { it.wordLookupMode }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = WordLookupMode.Default)
+    val translationSource by remember(prefs) {
+        prefs.settings.map { it.wordLookupTranslationSource }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val translationTarget by remember(prefs) {
+        prefs.settings.map { it.wordLookupTranslationTarget }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val saveContext by remember(prefs) {
+        prefs.settings.map { it.vocabularySaveContext }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = true)
+    return VocabularyPrefsState(wordLookupMode, translationSource, translationTarget, saveContext)
+}
+
+private data class VocabularyPrefsState(
+    val wordLookupMode: WordLookupMode,
+    val translationSource: String?,
+    val translationTarget: String?,
+    val saveContext: Boolean,
+)
 
 @Composable
 private fun ReaderSheetHost(
