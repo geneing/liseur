@@ -33,7 +33,10 @@ class ReadAloudMediaControlsTest {
         assertEquals(0.75f, nextReadAloudSpeed(2f))
         assertEquals(1.25f, nextReadAloudSpeed(1.15f))
         assertEquals(1.5f, nextReadAloudSpeed(1.3f))
+        assertEquals(1.5f, nextReadAloudSpeed(1.45f))
         assertEquals(1.25f, nextReadAloudSpeed(Float.NaN))
+        // This fork's ceiling is 2x: past it wraps, where upstream walks on to 2.5x and 3x.
+        assertEquals(0.75f, nextReadAloudSpeed(2.4f))
     }
 
     @Test
@@ -52,7 +55,8 @@ class ReadAloudMediaControlsTest {
         assertEquals("1×", formatSpeedCommandLabel(1f, Locale.US))
         assertEquals("1.15×", formatSpeedCommandLabel(1.15f, Locale.US))
         assertEquals("1.25×", formatSpeedCommandLabel(1.25f, Locale.US))
-        assertEquals("1,5×", formatSpeedCommandLabel(1.5f, Locale.FRANCE))
+        assertEquals("1.3×", formatSpeedCommandLabel(1.3f, Locale.US))
+        assertEquals("1,3×", formatSpeedCommandLabel(1.3f, Locale.FRANCE))
     }
 
     @Test

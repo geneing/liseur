@@ -3,9 +3,13 @@ package com.chmouel.liseur.readaloud
 import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.chmouel.liseur.data.db.Book
 import com.chmouel.liseur.data.settings.ReaderTheme
 import com.chmouel.liseur.reader.OpenBookHandle
 import com.chmouel.liseur.tts.SpeechTranslation
+import com.chmouel.liseur.ui.windowHeight
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -13,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.readium.r2.shared.publication.Locator
+
+internal val READ_ALOUD_SCRUBBER_MIN_HEIGHT = 680.dp
 
 /** What the reader shows of the book being read aloud. */
 data class ReadAloudUi(
@@ -30,7 +36,12 @@ data class ReadAloudUi(
     /** Whether the book is split into several resources, so a chapter skip has somewhere to go. */
     val chapters: Boolean = false,
     val audiobook: com.chmouel.liseur.audiobook.AudioPlayback? = null,
-)
+    val player: ListeningPlayerState? = null,
+    /** Only while the recording's timing matches the playing track. */
+    val transcript: com.chmouel.liseur.audiobook.Timeline? = null,
+) {
+    val canRecap: Boolean get() = if (audiobook != null) transcript != null else utterance != null
+}
 
 /**
  * Whether Continue listening can play [bookId] on: the session in progress
@@ -112,6 +123,9 @@ interface ReadAloudFeature {
 
     val notices: SharedFlow<ReadAloudBookNotice>
 
+    /** The size the next session opens in, null until the stored one is read. */
+    val playerSize: StateFlow<PlayerSize?>
+
     /**
      * Reads [handle]'s book aloud from the sentence [selection] starts in,
      * ending any other session. The session takes its own hold on the book;
@@ -174,11 +188,11 @@ interface ReadAloudFeature {
     /** Plays on; after a failure, from the sentence that failed. */
     fun resume()
     fun stop()
+
+    /** Ends the session without saving, only when it is reading one of [bookUrls]. Called on the main thread. */
+    fun stopWithoutSavingIfReading(bookUrls: List<String>)
     fun skipForward()
     fun skipBackward()
-
-    /** Reads on from the next chapter, or starts this one again; playing or paused stays as it was. */
-    fun skipChapter(forward: Boolean)
 
     /** The row on the main settings screen that opens [SettingsScreen]. */
     @Composable
@@ -198,28 +212,33 @@ interface ReadAloudFeature {
     fun VoiceSheet(bookId: String, start: (Locator, SpeechTranslation?) -> Unit, onDismiss: () -> Unit) = Unit
 
     /**
-     * The player laid over [bookId]'s page while it is being read aloud,
-     * painted in the reading [theme], with whatever the listener should
-     * be told: a problem with [bookId], shown whether or not it is still
-     * being read. Draws nothing else for another book or no session. The
-     * controls show only while [controls] is set, which is when the
-     * reader has raised the chrome; otherwise the page shows just the
-     * highlight. [away], set while the reader is away from the sentence
-     * being read, playing or paused, offers [onReturnToVoice] to take the
-     * page back to it and, with [onReadFromHere], reading on from the page
-     * in front. Reading that has to start again, as after changing the
-     * service from its voice sheet, goes through the reader's own [start].
+     * The player for [bookId] while it is being read aloud or listened to,
+     * painted in the reading [theme], with any active problem or notice for
+     * [bookId] rendered above the card and excluded from [cardModifier]
+     * measurement. Draws nothing else for another book or no session.
+     * [away], set while the reader is away from the sentence being read,
+     * offers [onReturnToVoice] to take the page back to it and, with
+     * [onReadFromHere], reading on from the page in front. Reading that has
+     * to start again, as after changing the service from its voice sheet,
+     * goes through the reader's own [start].
      */
     @Composable
     fun Player(
         bookId: String,
         theme: ReaderTheme,
-        controls: Boolean,
         away: Boolean,
         onReturnToVoice: () -> Unit,
         onReadFromHere: (() -> Unit)?,
+        settlePlace: suspend () -> Unit,
         onChooseNarration: (() -> Unit)?,
+        book: Book?,
+        authors: List<String>,
+        onBookmark: (Locator) -> Unit,
+        onRecap: ((ReadAloudUi) -> Unit)?,
+        onOpenBookInfo: () -> Unit,
         modifier: Modifier,
+        cardModifier: Modifier = Modifier,
+        availableHeight: Dp = windowHeight(),
         start: (Locator, SpeechTranslation?) -> Unit,
     )
 
@@ -230,6 +249,7 @@ interface ReadAloudFeature {
         override val starting: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
         override val problem: StateFlow<ReadAloudProblem?> = MutableStateFlow<ReadAloudProblem?>(null).asStateFlow()
         override val notices: SharedFlow<ReadAloudBookNotice> = MutableSharedFlow<ReadAloudBookNotice>().asSharedFlow()
+        override val playerSize: StateFlow<PlayerSize?> = MutableStateFlow(PlayerSize.Default).asStateFlow()
 
         override fun start(handle: OpenBookHandle, selection: Locator, reader: Intent, translation: SpeechTranslation?) {
             translation?.translations?.release()
@@ -237,9 +257,9 @@ interface ReadAloudFeature {
         override fun pause() = Unit
         override fun resume() = Unit
         override fun stop() = Unit
+        override fun stopWithoutSavingIfReading(bookUrls: List<String>) = Unit
         override fun skipForward() = Unit
         override fun skipBackward() = Unit
-        override fun skipChapter(forward: Boolean) = Unit
 
         @Composable
         override fun SettingsEntry(onClick: () -> Unit) = Unit
@@ -251,12 +271,19 @@ interface ReadAloudFeature {
         override fun Player(
             bookId: String,
             theme: ReaderTheme,
-            controls: Boolean,
             away: Boolean,
             onReturnToVoice: () -> Unit,
             onReadFromHere: (() -> Unit)?,
+            settlePlace: suspend () -> Unit,
             onChooseNarration: (() -> Unit)?,
+            book: Book?,
+            authors: List<String>,
+            onBookmark: (Locator) -> Unit,
+            onRecap: ((ReadAloudUi) -> Unit)?,
+            onOpenBookInfo: () -> Unit,
             modifier: Modifier,
+            cardModifier: Modifier,
+            availableHeight: Dp,
             start: (Locator, SpeechTranslation?) -> Unit,
         ) = Unit
     }

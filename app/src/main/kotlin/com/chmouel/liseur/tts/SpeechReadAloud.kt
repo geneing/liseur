@@ -6,8 +6,10 @@ import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.chmouel.liseur.container
+import com.chmouel.liseur.data.db.Book
 import com.chmouel.liseur.data.settings.AppSettings
 import com.chmouel.liseur.data.settings.AppSettingsRepository
 import com.chmouel.liseur.data.settings.ReaderTheme
@@ -18,14 +20,17 @@ import com.chmouel.liseur.providers.ServiceAccounts
 import com.chmouel.liseur.providers.ServicesScreen
 import com.chmouel.liseur.data.settings.VoicePreference
 import com.chmouel.liseur.readaloud.ListeningCheckpoints
+import com.chmouel.liseur.readaloud.ListeningPresentation
 import com.chmouel.liseur.readaloud.PausedListening
 import com.chmouel.liseur.readaloud.PausedReadAloud
+import com.chmouel.liseur.readaloud.PlayerSize
 import com.chmouel.liseur.readaloud.ReadAloudBookNotice
 import com.chmouel.liseur.readaloud.ReadAloudFeature
 import com.chmouel.liseur.readaloud.ReadAloudNotice
 import com.chmouel.liseur.readaloud.ReadAloudProblem
 import com.chmouel.liseur.readaloud.ReadAloudProblems
 import com.chmouel.liseur.readaloud.ReadAloudUi
+import com.chmouel.liseur.readaloud.opening
 import com.chmouel.liseur.readaloud.resumesPausedSession
 import com.chmouel.liseur.reader.OpenBookHandle
 import java.util.Locale
@@ -47,6 +52,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -213,6 +219,7 @@ internal class SpeechReadAloud(
             mutableCurrent.flatMapLatest { s ->
                 (s as? ReadAloudSession)?.played?.map { failedWhenPlayed -> s to failedWhenPlayed } ?: emptyFlow()
             }.collect { (session, failedWhenPlayed) ->
+                application.container.audioStorage.markListened(session.handle.bookId)
                 mutableProblem.value = ReadAloudProblems.playingNow(
                     mutableProblem.value,
                     session.handle.bookId,
@@ -354,6 +361,10 @@ internal class SpeechReadAloud(
                 val voice = service.directedVoice(current, pick.voice, bookPreferences?.get(handle.bookId)?.narrationDirection.orEmpty()) ?: return@launch notSetUp(handle.bookId, quietly = restoring != null, report = report)
                 // A move saved while this was on its way wins over the pause put back.
                 if (restoring != null && paused?.stillStands(restoring) != true) return@launch
+                // A sleep timer that ran out while the settings were open leaves it paused.
+                val slept = (again?.timer as? SleepTimer.Timed)?.let { it.endsAt <= SystemClock.elapsedRealtime() } == true
+                val play = restoring == null && (again?.play ?: true) && !slept
+                val size = playerSize.filterNotNull().first()
                 val session = ReadAloudSession(
                     application = application,
                     handle = handle,
@@ -369,6 +380,8 @@ internal class SpeechReadAloud(
                     onCompleted = { runCatching { report(null) } },
                     onPaused = ::pausedAt,
                     translation = translation,
+                    presentation = again?.presentation ?: size.opening(),
+                    onResized = ::rememberPlayerSize,
                     contextConfiguration = ::contextConfiguration,
                 )
                 held = false
@@ -391,11 +404,9 @@ internal class SpeechReadAloud(
                     reportNotice(handle.bookId, ReadAloudNotice.Output, report)
                     return@launch
                 }
-                // A sleep timer that ran out while the settings were open leaves it paused.
-                val slept = (again?.timer as? SleepTimer.Timed)?.let { it.endsAt <= SystemClock.elapsedRealtime() } == true
                 session.start(
                     selection,
-                    play = restoring == null && (again?.play ?: true) && !slept,
+                    play = play,
                     restoring = restoring != null,
                     resumeAfterRestore = resumeAfterRestore,
                 )
@@ -427,7 +438,13 @@ internal class SpeechReadAloud(
     private var startingRequest: StartRequest? = null
 
     /** What a restart from the voice sheet hands the next [start] of its book. */
-    private class Carried(val bookId: String, val pick: VoicePick, val play: Boolean, val timer: SleepTimer?)
+    private class Carried(
+        val bookId: String,
+        val pick: VoicePick,
+        val play: Boolean,
+        val timer: SleepTimer?,
+        val presentation: ListeningPresentation?,
+    )
 
     private var carried: Carried? = null
 
@@ -467,6 +484,7 @@ internal class SpeechReadAloud(
             // Taken now, before a preview in the settings pauses the book.
             play = session?.playRequested ?: true,
             timer = sleepTimer.value.takeIf { session != null },
+            presentation = session?.player?.presentation,
             start = start,
         ).also { heldRestart = it }
     }
@@ -483,6 +501,7 @@ internal class SpeechReadAloud(
                 onChapterEnded = { setSleepTimer(null) },
                 onFailure = { mutableNotices.tryEmit(ReadAloudBookNotice(handle.bookId, ReadAloudNotice.AudiobookUnavailable)) },
                 onEnded = { if (mutableCurrent.value === it) mutableCurrent.value = null },
+                onResized = ::rememberPlayerSize,
             )
         } catch (_: RuntimeException) {
             handle.release()
@@ -575,6 +594,25 @@ internal class SpeechReadAloud(
         mutableCurrent.value?.stop()
     }
 
+    override fun stopWithoutSavingIfReading(bookUrls: List<String>) {
+        // Called on the main thread, right as the forget lands; the session object is the authority here, not the derived UI state.
+        val current = mutableCurrent.value
+        val sessionBookId = current?.handle?.bookId
+        if (sessionBookId != null && sessionBookId in bookUrls) {
+            startingJob?.cancel()
+            setSleepTimer(null)
+            mutableStarting.value = null
+            current.stopWithoutSaving()
+            return
+        }
+        // A book that is still starting has no session yet; cancel the start, or it begins playing after the forget.
+        if (startingBookId != null && startingBookId in bookUrls) {
+            startingJob?.cancel()
+            setSleepTimer(null)
+            mutableStarting.value = null
+        }
+    }
+
     /** [stop], because a setting changed what reading needs. */
     private fun stopForSettings() {
         if (mutableCurrent.value is AudiobookSession) return
@@ -590,10 +628,6 @@ internal class SpeechReadAloud(
 
     override fun skipBackward() {
         mutableCurrent.value?.skipBackward()
-    }
-
-    override fun skipChapter(forward: Boolean) {
-        mutableCurrent.value?.skipChapter(forward)
     }
 
     private fun notSetUp(bookId: String, quietly: Boolean = false, report: (ReadAloudNotice?) -> Unit = {}) {
@@ -696,7 +730,7 @@ internal class SpeechReadAloud(
             }
             // The reader's start, which may refuse while it settles a
             // BookOrbit place, takes the translation; the reader keeps the book open.
-            carried = Carried(restart.bookId, pick, restart.play, restart.timer)
+            carried = Carried(restart.bookId, pick, restart.play, restart.timer, restart.presentation)
             try {
                 restart.start(place, restart.translation)
             } finally {
@@ -778,12 +812,27 @@ internal class SpeechReadAloud(
         if (reading() === reading && switches == switch) reading.session.switchVoice(voice)
     }
 
-    /** How fast reading aloud plays, always on a notch of [ReadAloudSpeed]. */
-    val speed: StateFlow<Float> = settings.settings.map { ReadAloudSpeed.snap(it.readAloudSpeed) }
-        .distinctUntilChanged()
-        .stateIn(scope, SharingStarted.Eagerly, ReadAloudSpeed.DEFAULT)
+    private val pendingSpeed = MutableStateFlow<Float?>(null)
 
-    suspend fun setSpeed(speed: Float) = settings.setReadAloudSpeed(ReadAloudSpeed.snap(speed))
+    /** Both players hear a change immediately, even while the previous write finishes. */
+    val speed: StateFlow<Float> = pendingSpeed.flatMapLatest { pending ->
+        if (pending != null) flowOf(pending)
+        else settings.settings.map { ReadAloudSpeed.of(it.readAloudSpeed) }
+    }.stateIn(scope, SharingStarted.Eagerly, 1f)
+
+    init {
+        // One writer outlives the sheet and skips superseded slider positions.
+        scope.launch {
+            pendingSpeed.filterNotNull().collect { value ->
+                settings.setReadAloudSpeed(value)
+                pendingSpeed.compareAndSet(value, null)
+            }
+        }
+    }
+
+    fun setSpeed(speed: Float) {
+        pendingSpeed.value = ReadAloudSpeed.of(speed)
+    }
 
     /** The silence between sentences and paragraphs read aloud uses, within its own ranges. */
     val breaks: StateFlow<ReadAloudBreaks> = settings.settings
@@ -796,6 +845,25 @@ internal class SpeechReadAloud(
 
     /** Saves the paragraph break as a multiple of the sentence break. */
     suspend fun setParagraphFactor(factor: Float) = settings.setReadAloudParagraphFactor(ReadAloudBreaks.snapFactor(factor))
+
+    private val pendingPlayerSize = MutableStateFlow<PlayerSize?>(null)
+
+    override val playerSize: StateFlow<PlayerSize?> = pendingPlayerSize.flatMapLatest { pending ->
+        if (pending != null) flowOf(pending) else settings.settings.map { it.listeningPlayerSize }
+    }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    init {
+        scope.launch {
+            pendingPlayerSize.filterNotNull().collect { size ->
+                settings.setListeningPlayerSize(size)
+                pendingPlayerSize.compareAndSet(size, null)
+            }
+        }
+    }
+
+    private fun rememberPlayerSize(size: PlayerSize) {
+        pendingPlayerSize.value = size
+    }
 
     /** How many sentences each request carries, within [AppSettings.SENTENCES_PER_REQUEST]. */
     val sentencesPerRequest: Flow<Int> = settings.settings
@@ -848,14 +916,39 @@ internal class SpeechReadAloud(
     override fun Player(
         bookId: String,
         theme: ReaderTheme,
-        controls: Boolean,
         away: Boolean,
         onReturnToVoice: () -> Unit,
         onReadFromHere: (() -> Unit)?,
+        settlePlace: suspend () -> Unit,
         onChooseNarration: (() -> Unit)?,
+        book: Book?,
+        authors: List<String>,
+        onBookmark: (Locator) -> Unit,
+        onRecap: ((ReadAloudUi) -> Unit)?,
+        onOpenBookInfo: () -> Unit,
         modifier: Modifier,
+        cardModifier: Modifier,
+        availableHeight: Dp,
         start: (Locator, SpeechTranslation?) -> Unit,
-    ) = ReadAloudPlayer(this, bookId, theme, controls, away, onReturnToVoice, onReadFromHere, onChooseNarration, modifier, start)
+    ) = ReadAloudPlayer(
+        this,
+        bookId,
+        theme,
+        away,
+        onReturnToVoice,
+        onReadFromHere,
+        settlePlace,
+        onChooseNarration,
+        book,
+        authors,
+        onBookmark,
+        onRecap,
+        onOpenBookInfo,
+        modifier,
+        cardModifier,
+        availableHeight,
+        start,
+    )
 }
 
 private const val SLEEP_CHECK_MS = 30_000L
@@ -924,6 +1017,7 @@ internal class ReadAloudRestart(
     /** Whether it starts again playing rather than paused. */
     val play: Boolean,
     val timer: SleepTimer?,
+    val presentation: ListeningPresentation? = null,
     /** The reader's own start. */
     val start: (Locator, SpeechTranslation?) -> Unit,
 ) {

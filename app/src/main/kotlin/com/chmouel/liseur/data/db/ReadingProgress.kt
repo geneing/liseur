@@ -208,11 +208,15 @@ data class BookProgression(
     @ColumnInfo(name = "book_url") val bookUrl: String,
     @ColumnInfo(name = "total_progression") val totalProgression: Double?,
     @ColumnInfo(name = "finished_override") val finishedOverride: Int = 0,
+    @ColumnInfo(name = "coverage") val coverage: String? = null,
 ) {
     val override: com.chmouel.liseur.domain.FinishedOverride
         get() =
             com.chmouel.liseur.domain.FinishedOverride
                 .fromStored(finishedOverride)
+
+    val partialCoverage: Boolean
+        get() = NarrativeCoverage.fromWire(coverage) == NarrativeCoverage.PARTIAL
 }
 
 @Dao
@@ -226,6 +230,17 @@ abstract class ReadingProgressDao {
      * decline while it is.
      */
     val openBooks = OpenBooks()
+
+    interface RemotePullObserver {
+        fun onRemotePull(bookUrl: String, beforeRevision: Long?, adoptedRevision: Long)
+        fun onLocalMove(bookUrl: String)
+    }
+
+    @Volatile
+    var remotePullObserver: RemotePullObserver? = null
+
+    @Query("SELECT position_revision FROM reading_progress WHERE book_url = :bookUrl")
+    protected abstract suspend fun positionRevision(bookUrl: String): Long?
 
     /**
      * Throws away everything remembered about a book: where you were, the
@@ -283,7 +298,7 @@ abstract class ReadingProgressDao {
             AND locator_json = :expectedLocator
         """,
     )
-    abstract suspend fun adoptBookOrbitPosition(
+    protected abstract suspend fun adoptBookOrbitPositionIfUnchanged(
         bookUrl: String,
         expectedRevision: Long,
         expectedLocator: String,
@@ -292,6 +307,28 @@ abstract class ReadingProgressDao {
         now: Long,
         comparisonLocator: String = matchingLocator(expectedLocator, locatorJson),
     ): Int
+
+    open suspend fun adoptBookOrbitPosition(
+        bookUrl: String,
+        expectedRevision: Long,
+        expectedLocator: String,
+        locatorJson: String,
+        progression: Double,
+        now: Long,
+        comparisonLocator: String = matchingLocator(expectedLocator, locatorJson),
+    ): Int {
+        val changed = adoptBookOrbitPositionIfUnchanged(
+            bookUrl = bookUrl,
+            expectedRevision = expectedRevision,
+            expectedLocator = expectedLocator,
+            locatorJson = locatorJson,
+            progression = progression,
+            now = now,
+            comparisonLocator = comparisonLocator,
+        )
+        if (changed > 0) remotePullObserver?.onRemotePull(bookUrl, expectedRevision, expectedRevision + 1L)
+        return changed
+    }
 
     @Query("SELECT * FROM reading_progress WHERE book_url = :bookUrl")
     abstract fun observe(bookUrl: String): kotlinx.coroutines.flow.Flow<ReadingProgress?>
@@ -326,20 +363,6 @@ abstract class ReadingProgressDao {
         readAt: Long,
     )
 
-    /**
-     * Puts back the coverage a restored position was recorded with.
-     *
-     * Written after [recordLocal] rather than through it: a place read
-     * here is an ebook's, and clears any coverage it inherited. A place
-     * restored from a backup is the one it was backed up as, and the peak
-     * it becomes keeps that too — see [recordLocal].
-     */
-    @Query("UPDATE reading_progress SET coverage = :coverage WHERE book_url = :bookUrl")
-    abstract suspend fun restoreBackupCoverage(
-        bookUrl: String,
-        coverage: String?,
-    )
-
     @Transaction
     open suspend fun restoreBackupPosition(
         bookUrl: String,
@@ -359,7 +382,6 @@ abstract class ReadingProgressDao {
                     partialCoverage = partial,
                 ).wireName
         recordLocal(bookUrl, locatorJson, progression, null, null, null, null, status, now, peakCoverage = coverage)
-        restoreBackupCoverage(bookUrl, coverage)
         restoreBackupReadAt(bookUrl, readAt.coerceAtMost(now))
     }
 
@@ -405,7 +427,7 @@ abstract class ReadingProgressDao {
      * [ReadingProgress] row per book would carry every sync column with
      * it and make the dashboard rebuild whenever a token moved.
      */
-    @Query("SELECT book_url, total_progression, finished_override FROM reading_progress")
+    @Query("SELECT book_url, total_progression, finished_override, coverage FROM reading_progress")
     abstract fun observeProgressions(): kotlinx.coroutines.flow.Flow<List<BookProgression>>
 
     @Upsert
@@ -447,7 +469,7 @@ abstract class ReadingProgressDao {
             updated_at = :updatedAt,
             read_at = :readAt,
             status = :status,
-            coverage = NULL,
+            coverage = :peakCoverage,
             peak_locator = CASE WHEN :progression BETWEEN 0 AND 1 AND
                 (peak_progression IS NULL OR :progression > peak_progression)
                 THEN :locatorJson ELSE peak_locator END,
@@ -502,7 +524,7 @@ abstract class ReadingProgressDao {
             reading_pace_elapsed_ms, reading_pace_evidence,
             updated_at, read_at, status, synced_at, local_revision, acked_revision,
             position_revision, peak_progression, peak_locator, peak_revision, peak_at, peak_edition,
-            peak_coverage
+            coverage, peak_coverage
         )
         VALUES (:bookUrl, :locatorJson, :progression, NULL,
                 :readingSecondsPerPosition, COALESCE(:readingPaceSamples, 0),
@@ -517,7 +539,7 @@ abstract class ReadingProgressDao {
                     (SELECT MIN(edition_sha) FROM work_alias WHERE book_url = :bookUrl
                         AND (confirmed = 1 OR confidence = 'high')
                         GROUP BY book_url HAVING COUNT(DISTINCT edition_sha) = 1)),
-                CASE WHEN :progression BETWEEN 0 AND 1 THEN :peakCoverage END)
+                :peakCoverage, CASE WHEN :progression BETWEEN 0 AND 1 THEN :peakCoverage END)
         """,
     )
     abstract suspend fun insertLocal(
@@ -560,7 +582,11 @@ abstract class ReadingProgressDao {
     ) {
         val savedStatus = if (resumesReading) {
             clearUnreadOverride(bookUrl)
-            readingStatusFor(progression, FinishedOverride.fromStored(overrideFor(bookUrl))).wireName
+            readingStatusFor(
+                progression,
+                FinishedOverride.fromStored(overrideFor(bookUrl)),
+                partialCoverage = NarrativeCoverage.fromWire(peakCoverage) == NarrativeCoverage.PARTIAL,
+            ).wireName
         } else status
         val updated =
             updateLocal(
@@ -592,6 +618,7 @@ abstract class ReadingProgressDao {
                 peakCoverage = peakCoverage,
             )
         }
+        remotePullObserver?.onLocalMove(bookUrl)
     }
 
     // -- The pending remote state, and the feed's durability ---------------
@@ -726,6 +753,7 @@ abstract class ReadingProgressDao {
         now: Long,
         locatorJson: String? = null,
     ): Boolean {
+        val before = positionRevision(bookUrl)
         val applied =
             applyPullIfUnchanged(
                 bookUrl = bookUrl,
@@ -739,7 +767,10 @@ abstract class ReadingProgressDao {
                 readAt = readAtFor(remoteUpdatedAt, now),
                 locatorJson = locatorJson,
             )
-        if (applied > 0) clearPending(bookUrl)
+        if (applied > 0) {
+            clearPending(bookUrl)
+            remotePullObserver?.onRemotePull(bookUrl, before, (before ?: 0L) + 1L)
+        }
         return applied > 0
     }
 
@@ -1050,8 +1081,9 @@ abstract class ReadingProgressDao {
         // to update. A fresh row starts at revision zero, which is what
         // the caller compares against, so the conditional write below
         // still decides whether it applies.
+        val before = positionRevision(bookUrl)
         startIfMissing(bookUrl, now)
-        return applyPeerPullIfUnchanged(
+        val applied = applyPeerPullIfUnchanged(
             bookUrl = bookUrl,
             comparisonLocator = comparisonLocator(bookUrl, locatorJson, progression),
             expectedRevision = expectedRevision,
@@ -1062,7 +1094,9 @@ abstract class ReadingProgressDao {
             locatorJson = locatorJson,
             remoteUpdatedAt = remoteUpdatedAt,
             coverage = coverage,
-        ) > 0
+        )
+        if (applied > 0) remotePullObserver?.onRemotePull(bookUrl, before, (before ?: 0L) + 1L)
+        return applied > 0
     }
 
     @Query(

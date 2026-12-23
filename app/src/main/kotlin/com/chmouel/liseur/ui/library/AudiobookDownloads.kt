@@ -40,6 +40,7 @@ import com.chmouel.liseur.data.DownloadWork
 import com.chmouel.liseur.data.label
 import com.chmouel.liseur.data.pausedLabel
 import com.chmouel.liseur.data.remote.Recording
+import com.chmouel.liseur.data.remote.RecordingSource
 import com.chmouel.liseur.ui.BusyBar
 import com.chmouel.liseur.ui.LocalEInk
 
@@ -57,7 +58,7 @@ private fun AudiobookRow(bookUrl: String, recording: Recording, multiple: Boolea
     val context = LocalContext.current
     val key = recording.downloadKey
     val saved = recording.offlineBytes
-    val work = if (saved == null) {
+    val work = if (saved == null && recording.download != null) {
         remember(key) { AudiobookDownloadWorker.observe(context, key) }.collectAsStateWithLifecycle(null).value
     } else null
     val busy = work != null && !work.state.isFinished
@@ -78,6 +79,8 @@ private fun AudiobookRow(bookUrl: String, recording: Recording, multiple: Boolea
         Column(Modifier.weight(1f)) {
             Text(if (multiple) "$label · ${recording.sourceLabel}" else label, style = MaterialTheme.typography.titleSmall)
             val detail = when {
+                recording.source == RecordingSource.EMBEDDED ->
+                    if (multiple) duration else "${recording.sourceLabel} · $duration"
                 saved != null -> stringResource(R.string.state_on_device)
                 paused -> progress.pausedLabel(context)
                 progress != null -> progress.label(context)
@@ -108,7 +111,7 @@ private fun AudiobookRow(bookUrl: String, recording: Recording, multiple: Boolea
             }
         }
         when {
-            saved != null -> IconButton(onClick = { confirm = true }) {
+            recording.removeDownload != null && saved != null -> IconButton(onClick = { confirm = true }) {
                 Icon(Icons.Outlined.Delete, stringResource(R.string.remove_copy_on_device), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             busy -> {
@@ -119,7 +122,7 @@ private fun AudiobookRow(bookUrl: String, recording: Recording, multiple: Boolea
                     Text(stringResource(R.string.cancel))
                 }
             }
-            else -> AudiobookDownloadButton(failed) { AudiobookDownloadWorker.enqueue(context, bookUrl, key) }
+            recording.download != null -> AudiobookDownloadButton(failed) { AudiobookDownloadWorker.enqueue(context, bookUrl, key) }
         }
     }
     if (confirm) {
