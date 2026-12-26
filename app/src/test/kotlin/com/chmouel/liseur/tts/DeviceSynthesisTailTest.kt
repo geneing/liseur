@@ -64,6 +64,29 @@ class DeviceSynthesisTailTest {
         assertNull(clauseHalves("A short sentence that ends too soon."))
     }
 
+    @Test
+    fun `a long sentence is split into clause pieces within the limit`() {
+        val text = "And so Uncle Esteban became part of the contraband and entered Mexico riding " +
+            "the crest of a puff of trade wind, at the very port of arrival, twenty-six years " +
+            "previously, of Jean Paul, the French botanist whom Aunt Luisa, only sister of " +
+            "Grandfather Francisco, had never married."
+        val pieces = clausePieces(text)
+        assertTrue(pieces.size > 1)
+        assertTrue(pieces.all { it.length <= 160 })
+        assertTrue(pieces.joinToString(" ").contains("the French botanist whom Aunt Luisa"))
+    }
+
+    @Test
+    fun `a short sentence stays one piece`() {
+        assertEquals(listOf("A short sentence that ends too soon."), clausePieces("A short sentence that ends too soon."))
+    }
+
+    @Test
+    fun `a long text with no clause mark or space stays whole`() {
+        val text = "a".repeat(200)
+        assertEquals(listOf(text), clausePieces(text))
+    }
+
     /** [blocks] of (sample amplitude, milliseconds) as 16-bit mono PCM. */
     private fun pcm(vararg blocks: Pair<Int, Int>): ByteArray {
         val framesPerMs = SpeechAudio.SAMPLE_RATE / 1000

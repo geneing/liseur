@@ -3,10 +3,15 @@ package com.chmouel.liseur.tts
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import android.system.Os
+import android.system.OsConstants
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -461,7 +466,7 @@ private class DeviceTts(private val context: Context) {
         var sampleRate = 0
         var encoding = 0
         var channels = 0
-        val audio = ByteArrayOutputStream()
+        val chunks = AudioChunks()
         val done = CompletableDeferred<Unit>()
     }
 
@@ -478,10 +483,12 @@ private class DeviceTts(private val context: Context) {
 
         override fun onAudioAvailable(utteranceId: String, audio: ByteArray) {
             val utterance = pending[utteranceId] ?: return
-            if (utterance.audio.size() + audio.size > SpeechAudio.MAX_PCM_BYTES * 4) {
+            // The framework has already copied the chunk out of the Binder
+            // buffer to hand it over; retaining the reference is all that
+            // happens on this thread, so it returns at once. Joining the
+            // chunks into one array waits until the utterance is done.
+            if (!utterance.chunks.add(audio)) {
                 utterance.done.completeExceptionally(SpeechError.InvalidResponse("too much audio"))
-            } else {
-                utterance.audio.write(audio)
             }
         }
 
@@ -553,6 +560,23 @@ private class DeviceTts(private val context: Context) {
     }
 
     suspend fun synthesize(text: String, voiceId: String): SpeechAudio {
+        // A long utterance can come back with a clause dropped from its
+        // middle, with no silence after it to betray the loss, so long
+        // sentences are said in clause pieces short enough to be spoken
+        // whole, and joined here.
+        val pieces = clausePieces(text)
+        if (pieces.size == 1) return synthesizePiece(text, voiceId)
+        val pcms = pieces.map { synthesizePiece(it, voiceId).pcm }
+        val joined = ByteArray(pcms.sumOf { it.size })
+        var at = 0
+        for (pcm in pcms) {
+            pcm.copyInto(joined, at)
+            at += pcm.size
+        }
+        return SpeechAudio(joined)
+    }
+
+    private suspend fun synthesizePiece(text: String, voiceId: String): SpeechAudio {
         val audio = synthesizeOnce(text, voiceId)
         // An engine can hand back audio that ends mid-word, with none of the
         // silence a finished utterance carries after it. Such a sentence is
@@ -567,22 +591,47 @@ private class DeviceTts(private val context: Context) {
         return SpeechAudio(joined)
     }
 
-    private suspend fun synthesizeOnce(text: String, voiceId: String): SpeechAudio = use { tts ->
+    private suspend fun synthesizeOnce(text: String, voiceId: String): SpeechAudio {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return synthesizeTo(text, voiceId, memory = null)
+        return try {
+            synthesizeTo(text, voiceId, memory = memfd())
+        } catch (e: SpeechError) {
+            // An engine that refuses a descriptor, or errors saying to it,
+            // says the sentence to a file instead; nothing was played.
+            synthesizeTo(text, voiceId, memory = null)
+        }
+    }
+
+    private suspend fun synthesizeTo(text: String, voiceId: String, memory: ParcelFileDescriptor?): SpeechAudio = use { tts ->
         val id = "liseur-${ids.incrementAndGet()}"
         val utterance = Utterance()
-        val file = File.createTempFile("speech", ".wav", context.cacheDir)
+        val file = if (memory == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            File.createTempFile("speech", ".wav", context.cacheDir)
+        } else {
+            null
+        }
         pending[id] = utterance
         try {
             queueing.withLock {
                 val voice = tts.voices?.firstOrNull { it.name == voiceId } ?: throw SpeechError.InvalidVoice()
                 tts.voice = voice
-                if (tts.synthesizeToFile(text, Bundle(), file, id) != TextToSpeech.SUCCESS) {
+                val requested = if (memory != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    requestToMemory(tts, text, memory, id)
+                } else {
+                    tts.synthesizeToFile(text, Bundle(), checkNotNull(file), id)
+                }
+                if (requested != TextToSpeech.SUCCESS) {
                     throw SpeechError.InvalidResponse("engine refused the request")
                 }
             }
             utterance.done.await()
-            val pcm = DeviceVoices.toSpeechPcm(
-                utterance.audio.toByteArray(),
+            // The WAV written for a finished utterance is the whole of it as
+            // the engine made it; the callback chunks are a copy Binder
+            // carries, and can drop under load. The chunks stay as the
+            // fallback for an engine whose WAV this cannot read.
+            val written = writtenPcm(memory, file)
+            val pcm = written ?: DeviceVoices.toSpeechPcm(
+                utterance.chunks.toByteArray(),
                 utterance.sampleRate,
                 utterance.encoding,
                 utterance.channels,
@@ -591,8 +640,63 @@ private class DeviceTts(private val context: Context) {
             SpeechAudio(pcm)
         } finally {
             pending.remove(id)
-            file.delete()
+            memory?.close()
+            file?.delete()
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun requestToMemory(tts: TextToSpeech, text: String, memory: ParcelFileDescriptor, id: String): Int =
+        tts.synthesizeToFile(text, Bundle(), memory, id)
+
+    /** An in-memory file for one utterance, or null when the platform refuses one. */
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun memfd(): ParcelFileDescriptor? = try {
+        val descriptor = Os.memfd_create("liseur-speech.wav", OsConstants.MFD_CLOEXEC)
+        try {
+            ParcelFileDescriptor.dup(descriptor)
+        } finally {
+            Os.close(descriptor)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * The WAV a finished utterance wrote to [memory] or [file], as speech
+     * PCM; null when there is nothing readable there, so the callback
+     * chunks are used instead.
+     */
+    private fun writtenPcm(memory: ParcelFileDescriptor?, file: File?): ByteArray? {
+        val bytes = try {
+            when {
+                memory != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> readAll(memory)
+                file != null && file.length() > 0 -> file.readBytes()
+                else -> return null
+            }
+        } catch (e: Exception) {
+            return null
+        }
+        if (!WavPcm.isWav(bytes)) return null
+        return try {
+            WavPcm.toSpeechPcm(bytes)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun readAll(memory: ParcelFileDescriptor): ByteArray {
+        val descriptor = memory.fileDescriptor
+        Os.lseek(descriptor, 0, OsConstants.SEEK_SET)
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val read = Os.read(descriptor, buffer, 0, buffer.size)
+            if (read <= 0) break
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
     }
 
     /**
@@ -662,6 +766,39 @@ private class DeviceTts(private val context: Context) {
 private fun languagesOf(voice: DeviceVoice): Set<String>? = SpeechLanguage.normalize(voice.language)?.let(::setOf)
 
 /**
+ * One utterance's audio chunks as the engine's callbacks hand them over,
+ * retained without copying so a callback thread only keeps the reference
+ * and returns; [toByteArray] joins them, once, after the utterance is
+ * done. [add] is false past [SpeechAudio.MAX_PCM_BYTES] × 4 of raw audio,
+ * the native rate making up to four times what is played.
+ */
+internal class AudioChunks(private val maxBytes: Int = SpeechAudio.MAX_PCM_BYTES * 4) {
+    private val parts = mutableListOf<ByteArray>()
+
+    var byteCount: Int = 0
+        private set
+
+    @Synchronized
+    fun add(part: ByteArray): Boolean {
+        if (byteCount + part.size > maxBytes) return false
+        parts.add(part)
+        byteCount += part.size
+        return true
+    }
+
+    @Synchronized
+    fun toByteArray(): ByteArray {
+        val joined = ByteArray(byteCount)
+        var at = 0
+        for (part in parts) {
+            part.copyInto(joined, at)
+            at += part.size
+        }
+        return joined
+    }
+}
+
+/**
  * Whether 16-bit mono [pcm] ends mid-word: under 200 ms of near-silence at
  * its end while the last quarter second is still loud. A finished utterance
  * from a device voice ends with a longer stretch of silence than that.
@@ -709,6 +846,19 @@ internal fun clauseHalves(text: String): Pair<String, String>? {
     val space = text.lastIndexOf(' ', text.length / 2)
     if (space > 0) return text.substring(0, space) to text.substring(space + 1).trim()
     return null
+}
+
+/** Longest text asked of a device voice in one utterance; longer sentences are said in clause pieces. */
+private const val MAX_UNSPLIT_CHARS = 160
+
+/**
+ * [text] in pieces of at most [maxChars] each, split repeatedly at clause
+ * marks by [clauseHalves]; a text with no mark to split at stays whole.
+ */
+internal fun clausePieces(text: String, maxChars: Int = MAX_UNSPLIT_CHARS): List<String> {
+    if (text.length <= maxChars) return listOf(text)
+    val halves = clauseHalves(text) ?: return listOf(text)
+    return clausePieces(halves.first, maxChars) + clausePieces(halves.second, maxChars)
 }
 
 private fun halvesAt(text: String, mark: Int): Pair<String, String>? {
